@@ -1,4 +1,7 @@
 # Changelog
+## [Unreleased]
+### Added
+- Link to MIC-Learner in the "instruction to download SAM2" window, in `PvsVideoDialog`.
 
 ## [1.4.1] - 2026-10-27
 ### Added

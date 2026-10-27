@@ -156,11 +156,12 @@ public class PvsVideoDialog extends AbstractPromptDialog {
                         "   3/ Request access. " +
                         "The authorization process usually takes no more than one hour.\n" +
                         "   4/ Once your access request is approved, you can download the checkpoint file: \"sam3.pt\".\n" +
-                        "   5/ If it does not exist, create a \"models\" folder inside the ImageJ directory. " +
+                        "   5/ If it does not exist, create a \"models\" folder inside the ImageJ/Fiji directory. " +
                         "Copy the model file inside it.\n"
                         + "\n" +
                         "SAM2 model\n" +
-                        "SAM2 checkpoints are available:\n" +
+                        "You can easily download SAM2 checkpoints using our companion plug-in: MIC-Learner (see https://github.com/MultimodalImagingCenter/MIC-Learner). \n" +
+                        "Otherwise, SAM2 checkpoints are available:\n" +
                         "  a/ from Meta's SAM2 GitHub repository (https://github.com/facebookresearch/sam2#download-checkpoints);\n" +
                         "  b/ or from Meta's SAM2 HuggingFace repositories (https://huggingface.co/facebook/models).\n" +
                         "To download them, you need to:\n" +
@@ -169,10 +170,10 @@ public class PvsVideoDialog extends AbstractPromptDialog {
                         "   a3/ If it does not exist, create a \"models\" folder inside the ImageJ directory. " +
                         "Copy the model file inside it.\n" +
                         "or\n"+
-                        "   b1/ Choose one of the Meta's SAM2 or SAM2.1 HuggingFace repositories (eg. https://huggingface.co/facebook/sam2.1-hiera-tiny or https://huggingface.co/facebook/sam2.1-hiera-small).\n" +
+                        "   b1/ Choose one of the Meta's SAM2 or SAM2.1 HuggingFace repositories (e.g. https://huggingface.co/facebook/sam2.1-hiera-tiny or https://huggingface.co/facebook/sam2.1-hiera-small).\n" +
                         "   c2/ Inside the chosen repository, open the \"Files and versions\" tab.\n"+
-                        "   c3/ Download the checkpoint file: \"sam2_<model-type>.pt\" or \"sam2.1_<model-type>.pt\" (eg. sam2.1_hiera_tiny.pt or sam2.1_hiera_small.pt).\n" +
-                        "   c4/ If it does not exist, create a \"models\" folder inside the ImageJ directory. " +
+                        "   c3/ Download the checkpoint file: \"sam2_<model-type>.pt\" or \"sam2.1_<model-type>.pt\" (e.g. sam2.1_hiera_tiny.pt or sam2.1_hiera_small.pt).\n" +
+                        "   c4/ If it does not exist, create a \"models\" folder inside the ImageJ/Fiji directory. " +
                         "Copy the model file inside it.\n"
         ));
         return instructionsButton;

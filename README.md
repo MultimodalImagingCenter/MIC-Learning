@@ -1,5 +1,6 @@
 # MIC-Learning
-**MIC-Learning** is an ImageJ/Fiji plugin designed to run deep learning models on microscopy images. Developed by the **Multimodal Imaging Center (MIC) at Curie Institute**, it provides a user-friendly interface to apply AI architectures directly within your image analysis workflow.
+**MIC-Learning** is an ImageJ/Fiji plugin designed to run deep learning models on microscopy images. 
+Developed by the **Multimodal Imaging Center (MIC) at Curie Institute**, it provides a user-friendly interface to apply AI architectures directly within your image analysis workflow.
 
 Built on top of the [Deep Java Library (DJL v0.34.0)](https://djl.ai/) and [Appose (v0.12.0)](https://github.com/apposed/appose), it supports a wide range of model formats and architectures.
 
@@ -17,7 +18,7 @@ Built on top of the [Deep Java Library (DJL v0.34.0)](https://djl.ai/) and [Appo
 4. Restart Fiji. You will find the plugin under `Plugins > MIC-Learning`.
 
 #### Build from source
-To build the repository from source you will need [Maven](https://maven.apache.org) and Java JDK 8 installed on your system and available in your PATH.
+To build the repository from source you will need [Maven](https://maven.apache.org) and a Java JDK installed on your system and available in your PATH.
 1. **Download and Build:** Clone the repository and compile the plugin using Maven:
    ```bash
    mvn package -f pom.xml
@@ -43,10 +44,10 @@ For plug-ins in section [SAM models](#inference-with-sam-models):
 5. [Meta's **HuggingFace** repositories](https://huggingface.co/facebook):
     - [SAM3](https://huggingface.co/facebook/sam3)
     - SAM2:
-        - [SAM2.1-hiera-tiny](https://huggingface.co/facebook/sam2.1-hiera-tiny/resolve/main/sam2.1_hiera_tiny.pt)
-        - [SAM2.1-hiera-small](https://huggingface.co/facebook/sam2.1-hiera-small/resolve/main/sam2.1_hiera_small.pt)
-        - [SAM2.1-hiera-large](https://huggingface.co/facebook/sam2.1-hiera-large/resolve/main/sam2.1_hiera_large.pt)
-        - ...
+[SAM2.1-hiera-tiny](https://huggingface.co/facebook/sam2.1-hiera-tiny/resolve/main/sam2.1_hiera_tiny.pt),
+[SAM2.1-hiera-small](https://huggingface.co/facebook/sam2.1-hiera-small/resolve/main/sam2.1_hiera_small.pt),
+[SAM2.1-hiera-base-plus](https://huggingface.co/facebook/sam2.1-hiera-large/resolve/main/sam2.1_hiera_large.pt),
+[SAM2.1-hiera-large](https://huggingface.co/facebook/sam2.1-hiera-large/resolve/main/sam2.1_hiera_large.pt)
 6. [Meta's SAM2 **GitHub** repository](https://github.com/facebookresearch/sam2)
 
 #### _Important Requirements for plug-ins using DJL_
