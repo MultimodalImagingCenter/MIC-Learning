@@ -2,7 +2,8 @@
 ## [Unreleased]
 ### Added
 - Link to MIC-Learner in the "instruction to download SAM2" window, in `PvsVideoDialog`.
-
+### Fixed
+- Post-processing bug with `DetectionUtils.createRoiFromBBMask`.
 ## [1.4.1] - 2026-10-27
 ### Added
 - `frameOffset` parameter in `Sam3ImagePcs_Plugin`, `Sam3ImagePythonRunner` and `Sam3ImageRunConfig`, to store the position of the processed frame in `SingleFrame` mode.

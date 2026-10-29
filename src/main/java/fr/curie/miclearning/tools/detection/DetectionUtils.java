@@ -401,7 +401,7 @@ public class DetectionUtils {
 
         // Iterate through target pixels within the bounding box
         for (int boxTargetY = 0; boxTargetY < boxHeight; boxTargetY++) {
-            for (int boxTargetX = 0; boxTargetX < boxHeight; boxTargetX++) {
+            for (int boxTargetX = 0; boxTargetX < boxWidth; boxTargetX++) {
 
                 // map to target tile coordinates
                 int tileTargetY = boxTargetY + boxY;
