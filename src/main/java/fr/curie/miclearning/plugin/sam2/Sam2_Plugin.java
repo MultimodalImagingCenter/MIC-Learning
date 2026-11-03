@@ -73,11 +73,15 @@ public class Sam2_Plugin implements PlugIn, DialogListener {
         // --- 1. set up ---
         // 1.1 get selected image
         imp = IJ.getImage(); // select active image
-        // TODO : check that image has correct format
         if (imp == null) {
             IJ.error("no image opened");
             return;
         }
+
+        // if original image not RGN:  work on RGB copy of the active frame
+        ImagePlus inputImp = imp.isRGB() && imp.getStackSize() == 1
+                ? imp
+                : new ImagePlus(imp.getTitle(), imp.getProcessor().convertToRGB());
 
         // 1.2 get ROIs list
         RoiManager roiManager = getRoiManager();
@@ -196,7 +200,7 @@ public class Sam2_Plugin implements PlugIn, DialogListener {
                 // 5.3 encode image
                 IJ.log("Encoding image...");
                 ImpSam2Translator translator = (ImpSam2Translator) model.getTranslator();
-                NDList encodedImage = translator.encode(model, imp, sessionManager);
+                NDList encodedImage = translator.encode(model, inputImp, sessionManager);
                 IJ.log("image encoded");
 
                 // --- 6. for each object, 1 prediction ---
@@ -204,7 +208,7 @@ public class Sam2_Plugin implements PlugIn, DialogListener {
                     // create input
                     // one input per box/point/group of point
                     ImpSam2Translator.ImpSam2Input.Builder builder =
-                            ImpSam2Translator.ImpSam2Input.builder(imp);
+                            ImpSam2Translator.ImpSam2Input.builder(inputImp);
 
                     // Add the current Positive Prompt
                     addRoiToBuilder(builder, roi, true);

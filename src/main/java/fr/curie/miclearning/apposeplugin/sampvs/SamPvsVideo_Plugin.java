@@ -43,9 +43,10 @@ import static ij.plugin.frame.RoiManager.getRoiManager;
  * ImageJ plugin: promptable-visual-segmentation on video, with SAM2 or SAM3
  * An arbitrary number of independent objects, each identified by visual prompts
  * (point and/or area ROIs, no text, no class). One object = One Roi Group
- * Tracking runs forward only,
- * starting for each object on whichever frame its own first prompt appears; a later prompt for an
- * already-tracked object refines it going forward without affecting earlier frames.
+ * Tracking runs forward from the start frame to the last frame, and if bidirectional, backward from
+ * the start frame to the first frame, as two independent passes. In each pass, an object starts on
+ * whichever frame its own first prompt appears (in processing order); a later prompt for an
+ * already-tracked object refines it within that pass only.
  */
 public class SamPvsVideo_Plugin implements PlugIn {
 
@@ -63,7 +64,10 @@ public class SamPvsVideo_Plugin implements PlugIn {
     private PvsModelParameters modelParams;
     private DetectionUtils.OutputOptions outputOptions;
 
-    private int chosenLastFrame; // 1-indexed, chosen by the user ("process up to frame")
+    // frame range chosen by the user in the FrameRangeSelector widget (1-indexed)
+    private int chosenFirstFrame; // = chosenStartFrame if not bidirectional
+    private int chosenStartFrame;
+    private int chosenLastFrame;
 
     @Override
     public void run(String s) {
@@ -124,9 +128,10 @@ public class SamPvsVideo_Plugin implements PlugIn {
             rowNameByObjectName.put(r.name, r.rowName);
         }
 
-        int posLastFrame = chosenLastFrame - 1; // 0-indexed, inclusive
-        // frames before the earliest object prompt are ignored entirely
-        int posFirstFrame = framePrompts.isEmpty() ? 0 : Collections.min(framePrompts.keySet());
+        // 0-indexed, inclusive
+        int posFirstFrame = chosenFirstFrame - 1;
+        int posStartFrame = chosenStartFrame - 1;
+        int posLastFrame = chosenLastFrame - 1;
 
         PvsVideoRunConfig config;
         try {
@@ -135,8 +140,7 @@ public class SamPvsVideo_Plugin implements PlugIn {
                     .objectNames(objectNames)
                     .classIdMap(classIdMap)
                     .framePrompts(framePrompts)
-                    .firstFrame(posFirstFrame)
-                    .lastFrame(posLastFrame)
+                    .frameRange(posFirstFrame, posStartFrame, posLastFrame)
                     .modelParams(modelParams)
                     .outputOptions(outputOptions)
                     .build();
@@ -251,6 +255,8 @@ public class SamPvsVideo_Plugin implements PlugIn {
         modelParams = dialog.getFinalModelParams();
         outputOptions = dialog.getOutputOptions();
         objects = dialog.getObjects();
+        chosenFirstFrame = dialog.getChosenFirstFrame();
+        chosenStartFrame = dialog.getChosenStartFrame();
         chosenLastFrame = dialog.getChosenLastFrame();
     }
 
@@ -306,8 +312,11 @@ public class SamPvsVideo_Plugin implements PlugIn {
             return;
         }
 
-        // frame bound (1-indexed), default: last frame of the video/stack
-        chosenLastFrame = clampFrame(Integer.parseInt(Macro.getValue(options, "last_frame", String.valueOf(nFrames))));
+        // frame range (1-indexed), same defaults as the dialog: start = current slice,
+        // first = start (non-bidirectional), last = last frame of the video
+        chosenStartFrame = clampFrame(Integer.parseInt(Macro.getValue(options, "prompt_frame", String.valueOf(imp.getCurrentSlice()))));
+        chosenLastFrame = Math.max(chosenStartFrame, clampFrame(Integer.parseInt(Macro.getValue(options, "last_frame", String.valueOf(nFrames)))));
+        chosenFirstFrame = Math.min(chosenStartFrame, clampFrame(Integer.parseInt(Macro.getValue(options, "first_frame", String.valueOf(chosenStartFrame)))));
 
         // tracking parameters (all "advanced")
         modelParams = new PvsModelParameters();
@@ -399,6 +408,8 @@ public class SamPvsVideo_Plugin implements PlugIn {
         String modes = objects.stream().map(o -> o.getMode().name().toLowerCase()).collect(Collectors.joining(","));
         Recorder.recordOption("modes", modes);
 
+        Recorder.recordOption("first_frame", String.valueOf(chosenFirstFrame));
+        Recorder.recordOption("prompt_frame", String.valueOf(chosenStartFrame));
         Recorder.recordOption("last_frame", String.valueOf(chosenLastFrame));
 
         Recorder.recordOption("mask_threshold", String.valueOf(modelParams.getMaskScoreThreshold()));
@@ -444,68 +455,90 @@ public class SamPvsVideo_Plugin implements PlugIn {
         ResolvedObject resolvedObject = new ResolvedObject(object);
         resolved.add(resolvedObject);
 
-        boolean tracked = false; // a negative-only prompt can only refine an object already prompted on an earlier frame
-        for (int frame = 1; frame <= chosenLastFrame; frame++) {
-            List<Roi> roisAtFrame = roiPromptExtractor.getRoisAtFrame(roisForRun, axis, frame);
-            if (roisAtFrame.isEmpty()) continue;
-            PromptRois promptRois = withoutNegativeMasks(roiPromptExtractor.buildPromptRois(
-                    roisAtFrame, object.getPositiveVisualGroup(), object.getNegativeVisualGroup(), true));
-            if (!promptRois.hasPositive() && (!tracked || !promptRois.hasNegative())) {
-                if (promptRois.hasNegative()) IJ.log("warning: negative prompts for object " + object.getName() +" on frame "+ frame + " will be ignored." +
-                        " (no positive prompt on any previous images)");
-                continue;
+        boolean trackedAtStart = false; // the start frame prompts seed both passes
+        for (List<Integer> passFrames : trackingPasses()) {
+            boolean tracked = trackedAtStart; // a negative-only prompt can only refine an object already prompted earlier in this pass
+            for (int frame : passFrames) {
+                List<Roi> roisAtFrame = roiPromptExtractor.getRoisAtFrame(roisForRun, axis, frame);
+                if (roisAtFrame.isEmpty()) continue;
+                PromptRois promptRois = withoutNegativeMasks(roiPromptExtractor.buildPromptRois(
+                        roisAtFrame, object.getPositiveVisualGroup(), object.getNegativeVisualGroup(), true));
+                if (!promptRois.hasPositive() && (!tracked || !promptRois.hasNegative())) {
+                    if (promptRois.hasNegative()) IJ.log("warning: negative prompts for object " + object.getName() +" on frame "+ frame + " will be ignored." +
+                            " (no positive prompt on any previously processed frame)");
+                    continue;
+                }
+                tracked = true;
+                if (frame == chosenStartFrame) trackedAtStart = true;
+                framePrompts.computeIfAbsent(frame - 1, k -> new TreeMap<>()).put(objIndex, promptRois);
+                resolvedObject.addPromptCounts(promptRois);
             }
-            tracked = true;
-            framePrompts.computeIfAbsent(frame - 1, k -> new TreeMap<>()).put(objIndex, promptRois);
-            resolvedObject.addPromptCounts(promptRois);
         }
     }
 
     private void resolveClassRow(PvsObject object, Roi[] roisForRun, List<ResolvedObject> resolved,
                                   Map<Integer, Map<Integer, PromptRois>> framePrompts) {
-        Map<String, Integer> objIndexByRoiName = new HashMap<>();
+        Map<String, Integer> objIndexByRoiName = new HashMap<>(); // shared by both passes: the same ROI name is the same object in both directions
+        Set<Integer> trackedAtStart = new HashSet<>(); // the start frame prompts seed both passes
 
-        for (int frame = 1; frame <= chosenLastFrame; frame++) {
-            List<Roi> roisAtFrame = roiPromptExtractor.getRoisAtFrame(roisForRun, axis, frame);
-            if (roisAtFrame.isEmpty()) continue;
+        for (List<Integer> passFrames : trackingPasses()) {
+            Set<Integer> trackedInPass = new HashSet<>(trackedAtStart); // instances a negative-only prompt can refine in this pass
+            for (int frame : passFrames) {
+                List<Roi> roisAtFrame = roiPromptExtractor.getRoisAtFrame(roisForRun, axis, frame);
+                if (roisAtFrame.isEmpty()) continue;
 
-            // negative prompt is shared by every instance of this class on this frame, not matched by name
-            PromptRois sharedNegatives = withoutNegativeMasks(roiPromptExtractor
-                    .buildPromptRois(roisAtFrame, null, object.getNegativeVisualGroup(), true));
+                // negative prompt is shared by every instance of this class on this frame, not matched by name
+                PromptRois sharedNegatives = withoutNegativeMasks(roiPromptExtractor
+                        .buildPromptRois(roisAtFrame, null, object.getNegativeVisualGroup(), true));
 
-            for (Roi roi : roisAtFrame) {
-                if (roi.getGroup() != object.getPositiveVisualGroup()) continue;
-                PromptRois onlyThisRoi = roiPromptExtractor.buildPromptRois(
-                        Collections.singletonList(roi), object.getPositiveVisualGroup(), null, true);
-                if (!onlyThisRoi.hasPositive()) continue;
+                for (Roi roi : roisAtFrame) {
+                    if (roi.getGroup() != object.getPositiveVisualGroup()) continue;
+                    PromptRois onlyThisRoi = roiPromptExtractor.buildPromptRois(
+                            Collections.singletonList(roi), object.getPositiveVisualGroup(), null, true);
+                    if (!onlyThisRoi.hasPositive()) continue;
 
-                String roiName = roi.getName();
-                Integer objIndex = objIndexByRoiName.get(roiName); // if name is the exact same as a previously seen ROI, the prompts are added to the same object
-                if (objIndex == null) { // if this is the first time this resolvedObject is seen
-                    objIndex = resolved.size();
-                    String instanceName = object.getName() + "-" + (objIndexByRoiName.size() + 1);
-                    resolved.add(new ResolvedObject(instanceName, object));
-                    objIndexByRoiName.put(roiName, objIndex);
+                    String roiName = roi.getName();
+                    Integer objIndex = objIndexByRoiName.get(roiName); // if name is the exact same as a previously seen ROI, the prompts are added to the same object
+                    if (objIndex == null) { // if this is the first time this resolvedObject is seen
+                        objIndex = resolved.size();
+                        String instanceName = object.getName() + "-" + (objIndexByRoiName.size() + 1);
+                        resolved.add(new ResolvedObject(instanceName, object));
+                        objIndexByRoiName.put(roiName, objIndex);
+                    }
+                    trackedInPass.add(objIndex);
+                    if (frame == chosenStartFrame) trackedAtStart.add(objIndex);
+                    // all resolvedObjects with a ROI on this frame produce a promptRoi, with the positive prompt + the shared negative prompts
+                    PromptRois promptRois = roiPromptExtractor.combinePromptRois(onlyThisRoi.getPositive(), sharedNegatives.getNegative(), onlyThisRoi.getPositiveMasks(), Collections.emptyList());
+                    framePrompts.computeIfAbsent(frame - 1, k -> new TreeMap<>()).put(objIndex, promptRois);
+                    resolved.get(objIndex).addPromptCounts(promptRois);
                 }
-                // all resolvedObjects with a ROI on this frame produce a promptRoi, with the positive prompt + the shared negative prompts
-                PromptRois promptRois = roiPromptExtractor.combinePromptRois(onlyThisRoi.getPositive(), sharedNegatives.getNegative(), onlyThisRoi.getPositiveMasks(), Collections.emptyList());
-                framePrompts.computeIfAbsent(frame - 1, k -> new TreeMap<>()).put(objIndex, promptRois);
-                resolved.get(objIndex).addPromptCounts(promptRois);
-            }
 
-            // negative-only refinement for every instance already tracked but without positive prompt on this frame
-            if (!sharedNegatives.hasNegative()) continue;
-            for (int objIndex : objIndexByRoiName.values()) { // only the resolvedObject already registered for this class
-                Map<Integer, PromptRois> promptsAtFrame = framePrompts.computeIfAbsent(frame - 1, k -> new TreeMap<>());
-                if (promptsAtFrame.containsKey(objIndex)) continue; // if object already on frame, its promptRois is already build with the shared negative prompts
-                // for each object without a positive prompt on frame -> create a promptROI with the shared negative prompts (and empty positive prompt)
-                PromptRois promptRois = roiPromptExtractor.combinePromptRois(Collections.emptyList(), sharedNegatives.getNegative(), Collections.emptyList(), Collections.emptyList());
-                promptsAtFrame.put(objIndex, promptRois);
-                resolved.get(objIndex).addPromptCounts(promptRois);
+                // negative-only refinement for every instance already tracked in this pass but without positive prompt on this frame
+                if (!sharedNegatives.hasNegative()) continue;
+                for (int objIndex : trackedInPass) {
+                    Map<Integer, PromptRois> promptsAtFrame = framePrompts.computeIfAbsent(frame - 1, k -> new TreeMap<>());
+                    if (promptsAtFrame.containsKey(objIndex)) continue; // if object already on frame, its promptRois is already build with the shared negative prompts
+                    // for each object without a positive prompt on frame -> create a promptROI with the shared negative prompts (and empty positive prompt)
+                    PromptRois promptRois = roiPromptExtractor.combinePromptRois(Collections.emptyList(), sharedNegatives.getNegative(), Collections.emptyList(), Collections.emptyList());
+                    promptsAtFrame.put(objIndex, promptRois);
+                    resolved.get(objIndex).addPromptCounts(promptRois);
+                }
+                if (trackedInPass.isEmpty()) IJ.log("warning: negative prompt(s) for class " + object.getName() +" on frame "+ frame + " will be ignored." +
+                        " (no positive prompt on any previously processed frame)");
             }
-            if (objIndexByRoiName.isEmpty()) IJ.log("warning: negative prompt(s) for class " + object.getName() +" on frame "+ frame + " will be ignored." +
-                    " (no positive prompt on any previous images)");;
         }
+    }
+
+    /**
+     * 1-indexed frames of each tracking pass, in processing order: forward (start -> last), then
+     * backward (start - 1 -> first), empty when not bidirectional
+     */
+    private List<List<Integer>> trackingPasses() {
+        List<Integer> forward = new ArrayList<>();
+        for (int frame = chosenStartFrame; frame <= chosenLastFrame; frame++) forward.add(frame);
+        List<Integer> backward = new ArrayList<>();
+        for (int frame = chosenStartFrame - 1; frame >= chosenFirstFrame; frame--) backward.add(frame);
+        return Arrays.asList(forward, backward);
     }
 
     /**
@@ -522,7 +555,8 @@ public class SamPvsVideo_Plugin implements PlugIn {
         IJ.log("image: " + imp.getTitle());
         IJ.log("model: " + config.getModelPath());
         IJ.log("number of frame(s) to process: " + config.getFrameCount()
-                + " (frame " + (config.getFirstFrame() + 1) + " to " + (config.getLastFrame() + 1) + ")");
+                + " (frame " + (config.getFirstFrame() + 1) + (config.getFrameCount() > 1 ? " to " + (config.getLastFrame() + 1) : "")
+                + (config.isBidirectional() ? " - start frame: " + (config.getStartFrame() + 1) : "") + ")");
         IJ.log("number of object(s): " + resolved.size());
         for (int i = 0; i < resolved.size(); i++) {
             int objIndex = i;

@@ -156,7 +156,13 @@ tracking_score_threshold = trackingScoreThreshold
 imgenc_config_dict = {"max_side_length": max_side_length, "use_square_sizing": True}
 frame_offset = frameOffset # first frame's original (absolute) index, only to report frame indices in their original numbering
 
-# -- 2.3 sparse per-frame, per-object prompts
+# -- 2.3 frame index and bidirectionality (indexed with the first frame as 0)
+bidirectional = biDirectional
+first_frame_index = 0
+prompt_frame_index = promptFrame # start frame: tracking starts here, forward and (if bidirectional) backward
+last_frame_index = lastFrame
+
+# -- 2.4 sparse per-frame, per-object prompts
 # received as {"<frame_idx>": {"<object_idx>": {"positive_rois": [...], "negative_rois": [...], "positive_masks": [...], "negative_masks": [...]}}}
 frame_prompts_raw = framePrompts
 frame_prompts = {
@@ -228,23 +234,17 @@ def package_and_send_frame_results(frame_idx, masks_uint8_list, boxes_xywh_norm_
 
 
 # ============================================================
-# 4. Make predictions
+# 4. Per-frame helpers: register prompts, advance tracking
 # ============================================================
-# One single forward pass over the video: objects register themselves on whichever frame
-# their own first prompt appears (defaultdict), and a later prompt for an already-tracked object
-# simply adds another prompt-memory encoding (refinement) without resetting its tracking memory
-log_to_java("running prediction...")
+# In each pass, objects register themselves on whichever frame their own first prompt appears
+# (defaultdict), and a later prompt for an already-tracked object simply adds another
+# prompt-memory encoding (refinement) without resetting its tracking memory
 
-memory_per_obj_dict = defaultdict(lambda: SAMVideoMemoryBank(max_frame_memory=n_frames_in_memory))
-total_detection = 0
-
-for frame_idx in range(n_frames_to_process):
-    frame = images_bgr[frame_idx]
-
-    # Encode frame data (shared for all objects)
-    encoded_img = track_model.encode_image(frame, **imgenc_config_dict)
-
-    # 1. Register new/refining prompts for every object prompted on this frame
+def register_prompts(encoded_img, frame_idx, memory_dicts):
+    """
+    Register new/refining prompts for every object prompted on this frame, into every memory bank
+    of `memory_dicts` (both banks on the start frame, which seeds the forward and backward passes).
+    """
     prompts_at_frame = frame_prompts.get(frame_idx)
     if prompts_at_frame:
         for obj_idx, obj_prompts_raw in prompts_at_frame.items():
@@ -255,17 +255,20 @@ for frame_idx in range(n_frames_to_process):
             if len(pos_box_list) == 0 and len(pos_point_list) == 0 and len(pos_mask_list) == 0:
                 # negative-only prompt: refine the current tracked mask (given as mask hint),
                 #  only possible for an already tracked object
-                if len(neg_point_list) == 0 or obj_idx not in memory_per_obj_dict:
+                if len(neg_point_list) == 0 or not any(obj_idx in memory_dict for memory_dict in memory_dicts):
                     log_to_java(f"object {obj_idx}: no usable positive prompt on frame {frame_idx + frame_offset + 1} - skipped")
                     continue
                 log_to_java(f"refining object {obj_idx} with negative prompts (frame {frame_idx + frame_offset + 1})")
-                tracked_mask, _, _, _ = track_model.step_video_masking(
-                    encoded_img, **memory_per_obj_dict[obj_idx].to_dict()
-                )
-                _, init_mem = track_model.encode_prompt_memory(
-                    encoded_img, None, None, neg_point_list, mask_hint=tracked_mask
-                )
-                memory_per_obj_dict[obj_idx].store_prompt_result(init_mem)
+                for memory_dict in memory_dicts:
+                    if obj_idx not in memory_dict:
+                        continue
+                    tracked_mask, _, _, _ = track_model.step_video_masking(
+                        encoded_img, **memory_dict[obj_idx].to_dict()
+                    )
+                    _, init_mem = track_model.encode_prompt_memory(
+                        encoded_img, None, None, neg_point_list, mask_hint=tracked_mask
+                    )
+                    memory_dict[obj_idx].store_prompt_result(init_mem)
                 continue
 
             # case 2: at least one positive prompt
@@ -311,16 +314,23 @@ for frame_idx in range(n_frames_to_process):
                     log_to_java(f"object {obj_idx}: empty prompt mask on frame {frame_idx + frame_offset + 1} - skipped")
                     continue
                 init_mem = track_model.encode_prompt_memory_from_mask(encoded_img, merged_mask)
-            memory_per_obj_dict[obj_idx].store_prompt_result(init_mem)
+            for memory_dict in memory_dicts:
+                memory_dict[obj_idx].store_prompt_result(init_mem)
 
-    # 2. Advance tracking for every currently-known object (objects prompted for the first time
-    #    later in the video simply aren't in this dict yet, so earlier frames are skipped for them)
+
+def track_and_collect(encoded_img, frame_idx, memory_dict, extra_memory_dicts=()):
+    """
+    Advance tracking on this frame for every object currently known in `memory_dict` (objects
+    prompted for the first time later in the pass simply aren't in it yet, so they are skipped).
+    Frame memory encodings are also stored into `extra_memory_dicts` (start frame: seeds the backward pass).
+    Returns the frame's (masks, boxes, scores, ids) lists.
+    """
     masks_uint8_on_frame = []
     boxes_xywh_norm_on_frame = []
     scores_on_frame = []
     ids_on_frame = []
 
-    for obj_idx, obj_memory in memory_per_obj_dict.items():
+    for obj_idx, obj_memory in memory_dict.items():
         masks_bnhw, ious_bn, ptrs_bnc, obj_score_b = track_model.step_video_masking(
             encoded_img, **obj_memory.to_dict()
         )
@@ -334,6 +344,8 @@ for frame_idx in range(n_frames_to_process):
         # Store 'recent' memory encodings from current frame (helps track objects with changing appearance)
         encoded_mem = track_model.encode_frame_memory(encoded_img, masks_bnhw, ptrs_bnc, obj_score_b)
         obj_memory.store_frame_result(encoded_mem)
+        for extra_memory_dict in extra_memory_dicts:
+            extra_memory_dict[obj_idx].store_frame_result(encoded_mem)
 
         mask_uint8 = (masks_bnhw > mask_score_threshold).byte().cpu().numpy().squeeze()
 
@@ -350,8 +362,45 @@ for frame_idx in range(n_frames_to_process):
         scores_on_frame.append(obj_score_float)
         ids_on_frame.append(obj_idx)
 
-    n_obj = package_and_send_frame_results(frame_idx, masks_uint8_on_frame, boxes_xywh_norm_on_frame,
-                                            scores_on_frame, ids_on_frame, frame_idx)
-    total_detection += n_obj
+    return masks_uint8_on_frame, boxes_xywh_norm_on_frame, scores_on_frame, ids_on_frame
+
+
+# ============================================================
+# 5. Make predictions
+# ============================================================
+# Two independent passes, each one a normal forward tracking for the model: start frame -> last
+# frame (forward), then start frame -> first frame (backward, if bidirectional). Prompts between the
+# start and last frames refine the forward pass, prompts between the start and first frames refine
+# the backward pass.
+log_to_java("running prediction...")
+
+memory_per_obj_dict_forward = defaultdict(lambda: SAMVideoMemoryBank(max_frame_memory=n_frames_in_memory))
+memory_per_obj_dict_backward = defaultdict(lambda: SAMVideoMemoryBank(max_frame_memory=n_frames_in_memory))
+total_detection = 0
+index = 0  # number of frames processed so far (progress counter: backward frames come after the forward ones)
+
+# -- 5.1 start frame: processed (and sent) once, its prompts and tracking results seed both passes
+start_memory_dicts = [memory_per_obj_dict_forward]
+if bidirectional:
+    start_memory_dicts.append(memory_per_obj_dict_backward)
+encoded_img = track_model.encode_image(images_bgr[prompt_frame_index], **imgenc_config_dict)
+register_prompts(encoded_img, prompt_frame_index, start_memory_dicts)
+frame_results = track_and_collect(encoded_img, prompt_frame_index, memory_per_obj_dict_forward, start_memory_dicts[1:])
+total_detection += package_and_send_frame_results(prompt_frame_index, *frame_results, index)
+index += 1
+
+# -- 5.2 propagate frame by frame - forward, then backward if bidirectional
+passes = [(range(prompt_frame_index + 1, last_frame_index + 1), memory_per_obj_dict_forward)]
+if bidirectional:
+    passes.append((range(prompt_frame_index - 1, first_frame_index - 1, -1), memory_per_obj_dict_backward))
+
+for frame_id_list, memory_dict in passes:
+    for frame_idx in frame_id_list:
+        # Encode frame data (shared for all objects)
+        encoded_img = track_model.encode_image(images_bgr[frame_idx], **imgenc_config_dict)
+        register_prompts(encoded_img, frame_idx, [memory_dict])
+        frame_results = track_and_collect(encoded_img, frame_idx, memory_dict)
+        total_detection += package_and_send_frame_results(frame_idx, *frame_results, index)
+        index += 1
 
 log_to_java("python segmentation complete")

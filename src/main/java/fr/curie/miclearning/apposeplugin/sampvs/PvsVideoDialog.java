@@ -8,8 +8,6 @@ import ij.gui.Roi;
 import org.checkerframework.checker.nullness.qual.NonNull;
 
 import javax.swing.*;
-import javax.swing.event.DocumentEvent;
-import javax.swing.event.DocumentListener;
 import javax.swing.table.DefaultTableCellRenderer;
 import javax.swing.table.JTableHeader;
 import java.awt.*;
@@ -43,14 +41,17 @@ public class PvsVideoDialog extends AbstractPromptDialog {
     private final PvsModelParameters modelParams = new PvsModelParameters();
 
     // interface elements specific to objects (model path/output checkboxes live in the base)
-    private JTextField lastFrameField;
+    private FrameRangeSelector frameSelector;
     private JCheckBox semanticMaskCB;
     private JCheckBox instanceMaskPerClassCB;
 
     // populated only once the user presses OK
     private PvsModelParameters finalModelParams;
     private List<PvsObject> objects;
-    private int chosenLastFrame; // 1-indexed
+    // 1-indexed
+    private int chosenFirstFrame;
+    private int chosenStartFrame;
+    private int chosenLastFrame;
 
     public PvsVideoDialog(ImagePlus imp, int nFrames, int axis) {
         super(imp, nFrames, axis, "SAM Promptable Visual Segmentation on Video", "miclearning.lastmodeldir.sampvs");
@@ -69,6 +70,8 @@ public class PvsVideoDialog extends AbstractPromptDialog {
 
     public PvsModelParameters getFinalModelParams() {return finalModelParams;}
     public List<PvsObject> getObjects() {return objects;}
+    public int getChosenFirstFrame() {return chosenFirstFrame;}
+    public int getChosenStartFrame() {return chosenStartFrame;}
     public int getChosenLastFrame() {return chosenLastFrame;}
 
     // ==== UI construction ====
@@ -80,6 +83,10 @@ public class PvsVideoDialog extends AbstractPromptDialog {
         content.setBorder(BorderFactory.createEmptyBorder(12, 12, 12, 12));
         setContentPane(content);
         helpBar = new DialogHelpBar(this, DialogHelpBar.loadSavedMode());
+        frameSelector = new FrameRangeSelector(imp, nFrames, helpBar, "Start frame:",
+                "Frame where tracking starts (forward, and backward if \"Bidirectional\" is checked). ");
+        frameSelector.setPromptFrame(imp.getCurrentSlice());
+        frameSelector.addRangeChangeListener(this::refreshGroupOptions);
 
         content.add(helpBar.getPanel());
         content.add(Box.createVerticalStrut(8));
@@ -244,10 +251,10 @@ public class PvsVideoDialog extends AbstractPromptDialog {
                     text = "Name used for this object's outputs (ROI names, logs). Must be unique." + nameNotUsed;
                     break;
                 case PvsObjectTableModel.COL_POSITIVE_VISUAL:
-                    text = "ROI group used as a positive visual prompt (point and/or area ROIs). Required."
+                    text = "ROI group used as a positive visual prompt (point and/or area ROIs). Required. "
                             + "Can be placed on several frames: "
-                            + "\nthe first frame with a usable ROI starts tracking "
-                            + "this object, and any later frame refines it going forward.";
+                            + "\nthe first frame with a usable ROI (from the start frame, in each direction) starts tracking "
+                            + "this object, and any following frame refines it in that direction.";
                     break;
                 case PvsObjectTableModel.COL_NEGATIVE_VISUAL:
                     text = "ROI group used as a negative visual prompt (optional, POINT ROIs ONLY). "
@@ -259,7 +266,7 @@ public class PvsVideoDialog extends AbstractPromptDialog {
                             + roiGroupNotUsed;
                     break;
                 case PvsObjectTableModel.COL_MODE:
-                    text = "Class (default): each ROI in the positive group is its own independently-tracked object, named \"<name>-1\", \"<name>-2\"..."
+                    text = "Class (default): each ROI in the positive group is its own independently-tracked object."
                             + "\nA ROI on a later frame refines one of them only if it has that object's exact ROI name."
                             + "\nObject: every ROI in the positive group is part of one single tracked object.";
                     break;
@@ -331,15 +338,8 @@ public class PvsVideoDialog extends AbstractPromptDialog {
         c.insets = new Insets(2, 4, 2, 4);
         c.anchor = GridBagConstraints.WEST;
 
-        lastFrameField = new JTextField(String.valueOf(nFrames), 6);
-        String lastFrameHint = "Tracking always starts forward from each object's own first prompt frame, "
-                + "up to this frame.";
-        addLabeledField(fieldsPanel, c, 0, "Process up to frame:", lastFrameField, lastFrameHint);
-        lastFrameField.getDocument().addDocumentListener(new DocumentListener() {
-            @Override public void insertUpdate(DocumentEvent e) {refreshGroupOptions();}
-            @Override public void removeUpdate(DocumentEvent e) {refreshGroupOptions();}
-            @Override public void changedUpdate(DocumentEvent e) {refreshGroupOptions();}
-        });
+        c.gridx = 0; c.gridy = 0;
+        fieldsPanel.add(frameSelector.getPanel(), c);
 
         JButton advancedButton = new JButton("Advanced parameters...");
         advancedButton.addActionListener(e -> PvsAdvancedParametersDialog.show(this, modelParams, getWidth()));
@@ -350,16 +350,6 @@ public class PvsVideoDialog extends AbstractPromptDialog {
 
         panel.add(fieldsPanel, BorderLayout.CENTER);
         return panel;
-    }
-
-    private void addLabeledField(JPanel panel, GridBagConstraints c, int row, String label, JTextField field, String hint) {
-        c.gridx = 0; c.gridy = row;
-        JLabel jLabel = new JLabel(label);
-        panel.add(jLabel, c);
-        c.gridx = 1;
-        panel.add(field, c);
-        helpBar.attachHelp(jLabel, hint);
-        helpBar.attachHelp(field, hint);
     }
 
     private JPanel buildOutputPanel() {
@@ -404,23 +394,13 @@ public class PvsVideoDialog extends AbstractPromptDialog {
 
     // ==== live RoiManager refresh ====
 
-    /** Frames actually processed by the current dialog state: 1 .. the "process up to frame" value. */
+    /** Frames actually processed by the current dialog state: first frame .. last frame of the frame selector. */
     private List<Integer> currentFrameRange() {
-        int lastFrame = currentLastFrame();
-        List<Integer> frames = new ArrayList<>(lastFrame);
-        for (int f = 1; f <= lastFrame; f++) frames.add(f);
+        int firstFrame = frameSelector == null ? 1 : frameSelector.getFirstFrame();
+        int lastFrame = frameSelector == null ? nFrames : frameSelector.getLastFrame();
+        List<Integer> frames = new ArrayList<>();
+        for (int f = firstFrame; f <= lastFrame; f++) frames.add(f);
         return frames;
-    }
-
-    /** Live value of the "process up to frame" field, clamped to [1, nFrames] (falls back to nFrames while invalid/empty). */
-    private int currentLastFrame() {
-        if (lastFrameField == null) return nFrames;
-        try {
-            int value = Integer.parseInt(lastFrameField.getText().trim());
-            return Math.max(1, Math.min(nFrames, value));
-        } catch (NumberFormatException e) {
-            return nFrames;
-        }
     }
 
     @Override
@@ -494,12 +474,6 @@ public class PvsVideoDialog extends AbstractPromptDialog {
         String path = ModelPathDialogs.validateAndSaveModelPath(modelPathField.getText().trim(), prefLastModelKey);
         if (path == null) return false; // does not close window - user can try again
 
-        int parsedLastFrame = parseInt(lastFrameField.getText(), nFrames);
-        if (parsedLastFrame < 1 || parsedLastFrame > nFrames) {
-            IJ.log("\"Process up to frame\" must be between 1 and " + nFrames + ". Using default value: " + nFrames);
-            parsedLastFrame = nFrames;
-        }
-
         List<PvsObject> currentObjects = tableModel.getObjects();
         List<String> errors = validateObjects(currentObjects);
         if (!errors.isEmpty()) {
@@ -523,10 +497,12 @@ public class PvsVideoDialog extends AbstractPromptDialog {
 
         modelPath = path;
         objects = new ArrayList<>(currentObjects);
-        chosenLastFrame = parsedLastFrame;
+        chosenFirstFrame = frameSelector.getFirstFrame();
+        chosenStartFrame = frameSelector.getPromptFrame();
+        chosenLastFrame = frameSelector.getLastFrame();
         finalModelParams = modelParams;
 
-        logWarnings(currentObjects, chosenLastFrame);
+        logWarnings(currentObjects, chosenFirstFrame, chosenLastFrame);
 
         return true;
     }
@@ -565,12 +541,12 @@ public class PvsVideoDialog extends AbstractPromptDialog {
     }
 
     /** Logs, per object, whether its chosen negative group contains area ROIs (ignored - negative prompts are points only). */
-    private void logWarnings(List<PvsObject> currentObjects, int lastFrame) {
+    private void logWarnings(List<PvsObject> currentObjects, int firstFrame, int lastFrame) {
         Roi[] allRois = getRoiManager().getRoisAsArray();
         for (PvsObject object : currentObjects) {
             if (!object.isNegativeVisualUsed()) continue;
             boolean hasArea = false;
-            for (int frame = 1; frame <= lastFrame && !hasArea; frame++) {
+            for (int frame = firstFrame; frame <= lastFrame && !hasArea; frame++) {
                 for (Roi roi : roiPromptExtractor.getRoisAtFrame(allRois, axis, frame)) {
                     if (roi.getGroup() == object.getNegativeVisualGroup() && roi.isArea()) {
                         hasArea = true;

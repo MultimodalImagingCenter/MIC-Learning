@@ -2,8 +2,27 @@
 ## [Unreleased]
 ### Added
 - Link to MIC-Learner in the "instruction to download SAM2" window, in `PvsVideoDialog`.
+- **Frame range selection and bidirectional tracking in SAM PVS plugin** (`SamPvsVideo_Plugin`):
+  - `PvsVideoDialog` now uses the `FrameRangeSelector` widget (first / start / last frame + "Bidirectional" checkbox)
+    instead of the "Process up to frame" field. The start frame does not need a ROI: in each direction, an object 
+    is added on the first frame where it has a ROI.
+  - Tracking runs forward from the start frame to the last frame, and if bidirectional, backward from the start frame
+    to the first frame. The 2 passes are independent (one memory bank each). Prompts between the start and last frames 
+    refine the forward pass, prompts between the start and first frames refine the backward pass.
+  - `PvsVideoRunConfig`: new `startFrame` and `bidirectional` fields, set with `Builder.frameRange(first, start, last)`
+    (replaces `Builder.firstFrame` and `Builder.lastFrame`).
+  - `PvsVideoPythonRunner`: new `biDirectional`, `promptFrame` and `lastFrame` inputs.
+  - `sam-pvs-video.py`: prediction loop split into `register_prompts` and `track_and_collect`
+- `FrameRangeSelector`: new constructor to customize the label and hint of the prompt frame column, and new 
+  `addRangeChangeListener`.
+### Changed
+- "SAM PVS on Video": tracking now starts on the user-chosen start frame (default: current slice) instead of the 
+  earliest frame with a prompt. Prompts before the start frame are ignored unless "Bidirectional" is checked.
+- `FrameRangeSelector`: checking "Bidirectional" sets the first frame to 1.
 ### Fixed
+- `FrameRangeSelector`: the prompt/start frame now starts on the frame currently displayed, instead of 1.
 - Post-processing bug with `DetectionUtils.createRoiFromBBMask`.
+
 ## [1.4.1] - 2026-10-27
 ### Added
 - `frameOffset` parameter in `Sam3ImagePcs_Plugin`, `Sam3ImagePythonRunner` and `Sam3ImageRunConfig`, to store the position of the processed frame in `SingleFrame` mode.

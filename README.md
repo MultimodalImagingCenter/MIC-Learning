@@ -89,7 +89,7 @@ These plug-ins are built using [Appose (v0.12.0)](https://github.com/apposed/app
 Choose the plug-in that matches your image(s) and your prompt(s) format:
 * **SAM3 PCS on Image(s):** Each concept is defined by a short text phrase (e.g. "nucleus") and/or a visual prompt made of example ROI(s) (boxes, points or a combination of both). If the image is a stack, detection and segmentation are performed independently on every frame of the stack.
 * **SAM3 PCS on Video:** Concepts are defined as above, once, on one prompt frame. Detection is then run on the selected frames and tracking carries objects from frame to frame.
-* **SAM PVS on Video:** Each object is defined by a visual prompt (points, boxes or mask ROIs, possibly on several frames). Objects are tracked along the video.
+* **SAM PVS on Video:** Each object is defined by a visual prompt (points, boxes or mask ROIs, possibly on several frames). Objects are tracked from a start frame to a last frame and, if "Bidirectional" is checked, also backward down to a first frame. In each direction, an object is added on the first frame where it has a ROI, and its prompts on following frames refine its tracking.
 
 _Note: these plug-ins use the original **PyTorch** checkpoints (not TorchScript). SAM2 models are available through the "Model Download" module of [MIC-Learner](https://github.com/MultimodalImagingCenter/MIC-Learner). For SAM3: request access and download it from [HuggingFace](https://huggingface.co/facebook/sam3). The Python environment is installed automatically by Appose on first run._
 

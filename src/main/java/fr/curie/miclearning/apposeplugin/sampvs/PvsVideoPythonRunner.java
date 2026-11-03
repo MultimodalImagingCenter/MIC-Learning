@@ -58,6 +58,9 @@ public class PvsVideoPythonRunner implements AutoCloseable {
         inputs.put("trackingScoreThreshold", params.getTrackingScoreThreshold());
 
         inputs.put("framePrompts", buildFramePromptsInput(config));
+        inputs.put("biDirectional", config.isBidirectional());
+        inputs.put("promptFrame", config.getStartFrame() - config.getFirstFrame()); //indexed with first frame as 0
+        inputs.put("lastFrame", config.getLastFrame() - config.getFirstFrame()); //indexed with first frame as 0
         inputs.put("frameOffset", config.getFirstFrame()); // informational: used by python to report back absolute frame indices
 
         return inputs;

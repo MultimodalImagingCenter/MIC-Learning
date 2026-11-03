@@ -14,8 +14,9 @@ import java.util.TreeMap;
 /**
  * Immutable description of a single promptable-visual-segmentation run over a video: an arbitrary
  * number of independent objects, each identified purely by visual prompts.
- * Prompts are resolved on every frame that has one, for every object. Tracking runs forward only,
- * from {@link #getFirstFrame()}  to {@link #getLastFrame()}.
+ * Prompts are resolved on every frame that has one, for every object. Tracking runs forward
+ * from {@link #getStartFrame()} to {@link #getLastFrame()}, and if bidirectional, backward from
+ * {@link #getStartFrame()} to {@link #getFirstFrame()} as a second, independent pass.
  * Built once (via {@link Builder}) after the user dialog (or macro parsing) completes.
  */
 public final class PvsVideoRunConfig {
@@ -28,8 +29,10 @@ public final class PvsVideoRunConfig {
     // 0-indexed frame -> 0-indexed object index -> the prompt(s) defined on that frame for that object
     private final Map<Integer, Map<Integer, PromptRois>> framePrompts;
 
-    private final int firstFrame; // 0-indexed, inclusive; earliest frame any object has a prompt on - processing starts here
+    private final int firstFrame; // 0-indexed, inclusive; frame to go back to if bidirectional, firstFrame = startFrame otherwise
+    private final int startFrame; // 0-indexed; frame where both passes start
     private final int lastFrame; // 0-indexed, inclusive
+    private final boolean bidirectional;
 
     private final PvsModelParameters modelParams;
     private final DetectionUtils.OutputOptions outputOptions;
@@ -40,7 +43,9 @@ public final class PvsVideoRunConfig {
         this.classIdMap = Collections.unmodifiableMap(new HashMap<>(b.classIdMap));
         this.framePrompts = Collections.unmodifiableMap(new TreeMap<>(b.framePrompts));
         this.firstFrame = b.firstFrame;
+        this.startFrame = b.startFrame;
         this.lastFrame = b.lastFrame;
+        this.bidirectional = b.bidirectional;
         this.modelParams = b.modelParams;
         this.outputOptions = b.outputOptions;
     }
@@ -50,8 +55,10 @@ public final class PvsVideoRunConfig {
     public Map<String, Integer> getClassIdMap() { return classIdMap; }
     public Map<Integer, Map<Integer, PromptRois>> getFramePrompts() { return framePrompts; }
     public int getFirstFrame() { return firstFrame; }
+    public int getStartFrame() { return startFrame; }
     public int getLastFrame() { return lastFrame; }
     public int getFrameCount() { return lastFrame - firstFrame + 1; }
+    public boolean isBidirectional() { return bidirectional; }
     public PvsModelParameters getModelParams() { return modelParams; }
     public DetectionUtils.OutputOptions getOutputOptions() { return outputOptions; }
 
@@ -61,7 +68,9 @@ public final class PvsVideoRunConfig {
         private Map<String, Integer> classIdMap = new HashMap<>();
         private Map<Integer, Map<Integer, PromptRois>> framePrompts = new TreeMap<>();
         private int firstFrame;
+        private int startFrame;
         private int lastFrame;
+        private boolean bidirectional;
         private PvsModelParameters modelParams;
         private DetectionUtils.OutputOptions outputOptions;
 
@@ -85,13 +94,12 @@ public final class PvsVideoRunConfig {
             return this;
         }
 
-        public Builder firstFrame(int firstFrame) {
+        /** all 0-indexed; bidirectional when {@code firstFrame < startFrame} */
+        public Builder frameRange(int firstFrame, int startFrame, int lastFrame) {
             this.firstFrame = firstFrame;
-            return this;
-        }
-
-        public Builder lastFrame(int lastFrame) {
+            this.startFrame = startFrame;
             this.lastFrame = lastFrame;
+            this.bidirectional = firstFrame < startFrame;
             return this;
         }
 
@@ -119,12 +127,15 @@ public final class PvsVideoRunConfig {
             if (firstFrame < 0) {
                 throw new IllegalStateException("firstFrame (" + firstFrame + ") must be >= 0");
             }
-            if (lastFrame < firstFrame) {
-                throw new IllegalStateException("lastFrame (" + lastFrame + ") must be >= firstFrame (" + firstFrame + ")");
+            if (startFrame < firstFrame) {
+                throw new IllegalStateException("startFrame (" + startFrame + ") must be >= firstFrame (" + firstFrame + ")");
+            }
+            if (lastFrame < startFrame) {
+                throw new IllegalStateException("lastFrame (" + lastFrame + ") must be >= startFrame (" + startFrame + ")");
             }
             boolean anyUsablePrompt = framePrompts.values().stream()
                     .flatMap(perObject -> perObject.values().stream())
-                    .anyMatch(prompt -> prompt.hasPositive());
+                    .anyMatch(PromptRois::hasPositive);
             if (!anyUsablePrompt) {
                 throw new IllegalStateException("No positive visual prompt provided for any object.");
             }

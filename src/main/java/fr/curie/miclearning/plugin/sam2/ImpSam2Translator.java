@@ -19,6 +19,7 @@ import com.google.gson.annotations.SerializedName;
 import fr.curie.miclearning.plugin.sam2.ImpSam2Translator.ImpSam2Input;
 import ij.IJ;
 import ij.ImagePlus;
+import ij.WindowManager;
 import org.apache.commons.io.IOUtils;
 import fr.curie.miclearning.tools.detection.DetectedObjects;
 
@@ -222,7 +223,13 @@ public class ImpSam2Translator implements NoBatchifyTranslator<ImpSam2Input, Det
             }
         });
         IJ.log("running macro : " + macroName);
-        runMacro(macroContent);
+        // make imp the current image for this thread, so the macro runs on it (and not on the active window)
+        WindowManager.setTempCurrentImage(imp);
+        try {
+            runMacro(macroContent);
+        } finally {
+            WindowManager.setTempCurrentImage(null);
+        }
     }
 
     public static Builder builder() {
