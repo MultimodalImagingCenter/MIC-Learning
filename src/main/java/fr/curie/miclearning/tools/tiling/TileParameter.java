@@ -14,6 +14,6 @@ public class TileParameter {
     }
 
     public boolean validTile() {
-        return x_offset >= 0 & y_offset >= 0 & tile_height > 0 & tile_height > 0;
+        return x_offset >= 0 & y_offset >= 0 & tile_width > 0 & tile_height > 0;
     }
 }

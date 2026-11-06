@@ -137,7 +137,7 @@ public class Sam3ImageDialog extends Sam3ConceptDialogBase {
 
         JButton advancedButton = new JButton("Advanced parameters...");
         advancedButton.addActionListener(e -> Sam3AdvancedParametersDialog.showForImage(this, modelParams, getWidth()));
-        helpBar.attachHelp(advancedButton, "Mask score threshold, segmentation mask side length, and coordinate encoding ");
+        helpBar.attachHelp(advancedButton, "Mask score threshold, segmentation mask side length, coordinate encoding and tiling (for small objects in large images)");
         c.anchor = GridBagConstraints.EAST;
         c.gridx = 2; c.weightx = 1.0;
         fieldsPanel.add(advancedButton, c);

@@ -3,6 +3,7 @@ package fr.curie.miclearning.apposeplugin.sampcs;
 import fr.curie.miclearning.apposeplugin.DialogHelpBar;
 import fr.curie.miclearning.apposeplugin.DialogUiSupport;
 import fr.curie.miclearning.apposeplugin.ModelPathDialogs;
+import fr.curie.miclearning.tools.tiling.TilingOptions;
 import ij.IJ;
 import ij.Prefs;
 
@@ -27,6 +28,11 @@ class Sam3AdvancedParametersDialog extends JDialog {
     private JTextField maskThresholdField;
     private JTextField maskSideLengthField;
     private JCheckBox coordinateEncodingCB;
+
+    private JCheckBox useTilingCB;
+    private JTextField tileWidthField;
+    private JTextField tileHeightField;
+    private JTextField tileOverlapField;
 
     private JTextField trackingModelPathField;
     private JTextField trackThresholdField;
@@ -73,6 +79,10 @@ class Sam3AdvancedParametersDialog extends JDialog {
             content.add(Box.createVerticalStrut(8));
         }
         content.add(buildDetectionSettingsPanel(helpBar));
+        if (!includeTracking) {
+            content.add(Box.createVerticalStrut(8));
+            content.add(buildTilingPanel(helpBar));
+        }
         if (includeTracking) {
             content.add(Box.createVerticalStrut(8));
             content.add(buildTrackingSettingsPanel(helpBar));
@@ -182,6 +192,51 @@ class Sam3AdvancedParametersDialog extends JDialog {
         return panel;
     }
 
+    private JPanel buildTilingPanel(DialogHelpBar helpBar) {
+        JPanel panel = new JPanel(new BorderLayout());
+        panel.setBorder(BorderFactory.createEtchedBorder());
+        panel.add(sectionTitle("Tiling"), BorderLayout.NORTH);
+
+        JPanel fields = new JPanel(new GridBagLayout());
+        GridBagConstraints c = new GridBagConstraints();
+        c.insets = new Insets(2, 4, 2, 4);
+        c.fill = GridBagConstraints.HORIZONTAL;
+
+        TilingOptions tiling = params.getTilingOptions();
+
+        useTilingCB = new JCheckBox("Use tiling", tiling.useTiling);
+        c.gridx = 0; c.gridy = 0; c.gridwidth = 2; c.weightx = 0;
+        fields.add(useTilingCB, c);
+        helpBar.attachHelp(useTilingCB, "Cut each image into overlapping tiles, analyse each tile independently, then merge the results. \n"
+                + "Useful when objects are too small to be detected on the whole image. More tiles = longer processing.");
+
+        tileWidthField = new JTextField(String.valueOf(tiling.tileWidth), 6);
+        addRow(fields, c, 1, helpBar, "Tile width (px):", tileWidthField,
+                "Width of each tile, in pixels. Each tile is resized to the segmentation masks side length before detection: \n"
+                        + "smaller tiles = objects appear bigger to the model.");
+
+        tileHeightField = new JTextField(String.valueOf(tiling.tileHeight), 6);
+        addRow(fields, c, 2, helpBar, "Tile height (px):", tileHeightField,
+                "Height of each tile, in pixels.");
+
+        tileOverlapField = new JTextField(String.valueOf(Math.round(tiling.overlap * 100)), 6);
+        addRow(fields, c, 3, helpBar, "Overlap (%):", tileOverlapField,
+                "Percentage of a tile overlapping with its neighbours (0-" + Math.round(Sam3ModelParameters.MAX_TILE_OVERLAP * 100) + "). \n"
+                        + "Should be larger than the objects, so each object is entirely visible on at least one tile.");
+
+        Runnable updateEnabled = () -> {
+            boolean enabled = useTilingCB.isSelected();
+            tileWidthField.setEnabled(enabled);
+            tileHeightField.setEnabled(enabled);
+            tileOverlapField.setEnabled(enabled);
+        };
+        useTilingCB.addActionListener(e -> updateEnabled.run());
+        updateEnabled.run();
+
+        panel.add(fields, BorderLayout.CENTER);
+        return panel;
+    }
+
     private JPanel buildTrackingSettingsPanel(DialogHelpBar helpBar) {
         JPanel panel = new JPanel(new BorderLayout());
         panel.setBorder(BorderFactory.createEtchedBorder());
@@ -251,6 +306,31 @@ class Sam3AdvancedParametersDialog extends JDialog {
         params.setMaxSideLengthDetect(maxSideLengthDetect);
 
         params.setIncludeCoordinateEncoding(coordinateEncodingCB.isSelected());
+
+        if (!includeTracking) {
+            TilingOptions tiling = params.getTilingOptions();
+            tiling.useTiling = useTilingCB.isSelected();
+
+            int tileWidth = parseInt(tileWidthField.getText(), tiling.tileWidth);
+            if (tileWidth <= 0) {
+                IJ.log("Tile width must be >0. using previous value: " + tiling.tileWidth);
+                tileWidth = tiling.tileWidth;
+            }
+            int tileHeight = parseInt(tileHeightField.getText(), tiling.tileHeight);
+            if (tileHeight <= 0) {
+                IJ.log("Tile height must be >0. using previous value: " + tiling.tileHeight);
+                tileHeight = tiling.tileHeight;
+            }
+            tiling.setWidthAndHeight(tileWidth, tileHeight);
+
+            double overlapPercent = parseDouble(tileOverlapField.getText(), tiling.overlap * 100);
+            if (overlapPercent < 0 || overlapPercent > Sam3ModelParameters.MAX_TILE_OVERLAP * 100) {
+                IJ.log("Tile overlap must be between 0 and " + Math.round(Sam3ModelParameters.MAX_TILE_OVERLAP * 100)
+                        + "%. using previous value: " + Math.round(tiling.overlap * 100) + "%");
+                overlapPercent = tiling.overlap * 100;
+            }
+            tiling.overlap = overlapPercent / 100.0;
+        }
 
         if (includeTracking) {
             double trackThreshold = parseDouble(trackThresholdField.getText(), params.getTrackingScoreThreshold());
