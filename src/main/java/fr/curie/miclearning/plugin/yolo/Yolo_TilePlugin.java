@@ -13,7 +13,7 @@ import fr.curie.miclearning.prediction.model.ModelConfig;
 import fr.curie.miclearning.prediction.translator.configurator.TranslatorConfigurator;
 import fr.curie.miclearning.prediction.model.ModelDialogs;
 import fr.curie.miclearning.tools.detection.ProcessedDetection;
-import fr.curie.miclearning.tools.tiling.TileParameter;
+import fr.curie.miclearning.tools.tiling.Tile;
 import fr.curie.miclearning.tools.tiling.TiledDetectedObjects;
 import fr.curie.miclearning.tools.tiling.TilingOptions;
 import fr.curie.miclearning.tools.tiling.TilingDialogs;
@@ -205,7 +205,7 @@ public class Yolo_TilePlugin implements PlugInFilter {
         List<Rectangle> total_adjusted_boxes = new ArrayList<>();
         List<Double> total_scores = new ArrayList<>();
         List<String> total_classNames = new ArrayList<>();
-        List<TileParameter> total_tileParameters = new ArrayList<>();
+        List<Tile> total_tiles = new ArrayList<>();
 
         int image_width = imp.getWidth();
         int image_height = imp.getHeight();
@@ -246,7 +246,7 @@ public class Yolo_TilePlugin implements PlugInFilter {
                         total_adjusted_boxes.add(adjustedRectangle);
                         total_classNames.add(item.getClassName());
                         total_scores.add(item.getProbability());
-                        total_tileParameters.add(new TileParameter(x_eff, y_eff, tile_width, tile_height));
+                        total_tiles.add(new Tile(x_eff, y_eff, tile_width, tile_height));
                     }
                 }
             }
@@ -268,11 +268,11 @@ public class Yolo_TilePlugin implements PlugInFilter {
             List<String> filtered_classNames = nms.stream()
                     .map(total_classNames::get)
                     .collect(Collectors.toList());
-            List<TileParameter> filtered_tileParameters = nms.stream()
-                    .map(total_tileParameters::get)
+            List<Tile> filtered_tiles = nms.stream()
+                    .map(total_tiles::get)
                     .collect(Collectors.toList());
 
-            return new TiledDetectedObjects(filtered_classNames, filtered_scores, filtered_boxes, filtered_tileParameters);
+            return new TiledDetectedObjects(filtered_classNames, filtered_scores, filtered_boxes, filtered_tiles);
 
         } catch (TranslateException e) {
             IJ.log(" --- Prediction Failed : Error during prediction or translation\n Provided arguments are incompatible with model");

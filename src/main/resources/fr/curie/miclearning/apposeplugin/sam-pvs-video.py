@@ -263,7 +263,7 @@ def register_prompts(encoded_img, frame_idx, memory_dicts):
                     if obj_idx not in memory_dict:
                         continue
                     tracked_mask, _, _, _ = track_model.step_video_masking(
-                        encoded_img, **memory_dict[obj_idx].to_dict()
+                        encoded_img, **memory_dict[obj_idx]
                     )
                     _, init_mem = track_model.encode_prompt_memory(
                         encoded_img, None, None, neg_point_list, mask_hint=tracked_mask
@@ -332,7 +332,7 @@ def track_and_collect(encoded_img, frame_idx, memory_dict, extra_memory_dicts=()
 
     for obj_idx, obj_memory in memory_dict.items():
         masks_bnhw, ious_bn, ptrs_bnc, obj_score_b = track_model.step_video_masking(
-            encoded_img, **obj_memory.to_dict()
+            encoded_img, **obj_memory
         )
 
         # Skip storage for bad results (often due to occlusion) - tracking still continues next frame
@@ -344,7 +344,7 @@ def track_and_collect(encoded_img, frame_idx, memory_dict, extra_memory_dicts=()
         # Store 'recent' memory encodings from current frame (helps track objects with changing appearance)
         encoded_mem = track_model.encode_frame_memory(encoded_img, masks_bnhw, ptrs_bnc, obj_score_b)
         obj_memory.store_frame_result(encoded_mem)
-        for extra_memory_dict in extra_memory_dicts:
+        for extra_memory_dict in extra_memory_dicts: # only used to register start frame result in the backward memory bank (if backward)
             extra_memory_dict[obj_idx].store_frame_result(encoded_mem)
 
         mask_uint8 = (masks_bnhw > mask_score_threshold).byte().cpu().numpy().squeeze()

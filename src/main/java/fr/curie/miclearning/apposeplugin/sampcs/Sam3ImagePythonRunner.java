@@ -5,7 +5,7 @@ import fr.curie.miclearning.apposeplugin.MultiImagePcsResultsConsumer;
 import fr.curie.miclearning.apposeplugin.PromptRois;
 import fr.curie.miclearning.tools.appose.ApposeUtils;
 import fr.curie.miclearning.tools.detection.DetectionUtils;
-import fr.curie.miclearning.tools.tiling.TileParameter;
+import fr.curie.miclearning.tools.tiling.Tile;
 import fr.curie.miclearning.tools.tiling.TilingOptions;
 import fr.curie.miclearning.tools.tiling.TilingUtils;
 import ij.ImagePlus;
@@ -43,26 +43,26 @@ public class Sam3ImagePythonRunner implements AutoCloseable {
                             BlockingQueue<Map<String, Object>> resultsQueue)
             throws TaskException, InterruptedException, IOException {
         try (ShmImg<?> sharedImg = ApposeUtils.video2ShmImg(imp)) {
-            List<TileParameter> tiles = computeTiles(config.getDetectionParams(), imp.getWidth(), imp.getHeight());
+            List<Tile> tiles = computeTiles(config.getDetectionParams(), imp.getWidth(), imp.getHeight());
             Map<String, Object> inputs = buildInputs(config, sharedImg, tiles);
             taskRunner.runBlocking(inputs, MultiImagePcsResultsConsumer.END_SIGNAL, resultsQueue);
         }
     }
 
     /**
-     * Tiles analysed on each frame: the tiling grid if tiling is used,
+     * Tiles analyzed on each frame: the tiling grid if tiling is used,
      * otherwise a single tile covering the whole image.
      */
-    public static List<TileParameter> computeTiles(Sam3ModelParameters params, int imageWidth, int imageHeight) {
+    public static List<Tile> computeTiles(Sam3ModelParameters params, int imageWidth, int imageHeight) {
         TilingOptions tiling = params.getTilingOptions();
         if (!tiling.useTiling) {
-            return Collections.singletonList(new TileParameter(0, 0, imageWidth, imageHeight));
+            return Collections.singletonList(new Tile(0, 0, imageWidth, imageHeight));
         }
         return TilingUtils.computeTiles(imageWidth, imageHeight, tiling.tileWidth, tiling.tileHeight, tiling.overlap);
     }
 
     /** Builds the Appose input map for one run */
-    static Map<String, Object> buildInputs(Sam3ImageRunConfig config, ShmImg<?> sharedImg, List<TileParameter> tiles) {
+    static Map<String, Object> buildInputs(Sam3ImageRunConfig config, ShmImg<?> sharedImg, List<Tile> tiles) {
         Sam3ModelParameters params = config.getDetectionParams();
         Map<String, Object> inputs = new HashMap<>();
 
@@ -75,11 +75,11 @@ public class Sam3ImagePythonRunner implements AutoCloseable {
 
         // tiling: list of [x, y, width, height] (pixels), one entry per tile
         List<List<Integer>> tilesInput = new ArrayList<>();
-        for (TileParameter tile : tiles) {
+        for (Tile tile : tiles) {
             tilesInput.add(Arrays.asList(tile.x_offset, tile.y_offset, tile.tile_width, tile.tile_height));
         }
         inputs.put("tiles", tilesInput);
-        inputs.put("tileMergeThreshold", params.getTileMergeThreshold());
+        inputs.put("tileMergeThreshold", params.getTilingOptions().mergeIoSThreshold);
         inputs.put("conceptLabels", config.getConceptLabels());
         inputs.put("conceptTexts", config.getConceptTexts());
         inputs.put("conceptTextUsed", config.getConceptTextUsed());

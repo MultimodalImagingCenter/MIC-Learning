@@ -4,6 +4,7 @@ import fr.curie.miclearning.apposeplugin.DialogHelpBar;
 import fr.curie.miclearning.apposeplugin.DialogUiSupport;
 import fr.curie.miclearning.apposeplugin.ModelPathDialogs;
 import fr.curie.miclearning.tools.tiling.TilingOptions;
+import fr.curie.miclearning.tools.tiling.TilingUtils;
 import ij.IJ;
 import ij.Prefs;
 
@@ -14,8 +15,9 @@ import java.nio.file.Files;
 import java.nio.file.Paths;
 
 /**
- * Modal dialog for the rarely-tuned SAM3 detection parameters, and (for video) the tracking
- * settings and optional tracking model path.
+ * Modal dialog for the rarely-tuned SAM3 detection parameters
+ * + (for video) the tracking settings and optional tracking model path
+ * + (for image) the tiling options
  */
 class Sam3AdvancedParametersDialog extends JDialog {
 
@@ -33,6 +35,7 @@ class Sam3AdvancedParametersDialog extends JDialog {
     private JTextField tileWidthField;
     private JTextField tileHeightField;
     private JTextField tileOverlapField;
+    private JTextField mergeIoSThresholdField;
 
     private JTextField trackingModelPathField;
     private JTextField trackThresholdField;
@@ -40,7 +43,7 @@ class Sam3AdvancedParametersDialog extends JDialog {
     private JTextField trackSideLengthField;
     private JTextField boxIouField;
 
-    /** Shows the dialog with detection settings only ; blocks until the dialog is closed. */
+    /** Shows the dialog with detection + tiling settings ; blocks until the dialog is closed. */
     static void showForImage(Dialog owner, Sam3ModelParameters params, int minWidth) {
         new Sam3AdvancedParametersDialog(owner, params, false, null, minWidth).setVisible(true);
     }
@@ -79,7 +82,7 @@ class Sam3AdvancedParametersDialog extends JDialog {
             content.add(Box.createVerticalStrut(8));
         }
         content.add(buildDetectionSettingsPanel(helpBar));
-        if (!includeTracking) {
+        if (!includeTracking) { // tiling included if not image
             content.add(Box.createVerticalStrut(8));
             content.add(buildTilingPanel(helpBar));
         }
@@ -208,12 +211,11 @@ class Sam3AdvancedParametersDialog extends JDialog {
         c.gridx = 0; c.gridy = 0; c.gridwidth = 2; c.weightx = 0;
         fields.add(useTilingCB, c);
         helpBar.attachHelp(useTilingCB, "Cut each image into overlapping tiles, analyse each tile independently, then merge the results. \n"
-                + "Useful when objects are too small to be detected on the whole image. More tiles = longer processing.");
+                + "Useful when objects are too small to be detected on the whole image, but longer.");
 
         tileWidthField = new JTextField(String.valueOf(tiling.tileWidth), 6);
         addRow(fields, c, 1, helpBar, "Tile width (px):", tileWidthField,
-                "Width of each tile, in pixels. Each tile is resized to the segmentation masks side length before detection: \n"
-                        + "smaller tiles = objects appear bigger to the model.");
+                "Width of each tile, in pixels. Each tile is resized to the segmentation masks side length before detection.");
 
         tileHeightField = new JTextField(String.valueOf(tiling.tileHeight), 6);
         addRow(fields, c, 2, helpBar, "Tile height (px):", tileHeightField,
@@ -222,13 +224,20 @@ class Sam3AdvancedParametersDialog extends JDialog {
         tileOverlapField = new JTextField(String.valueOf(Math.round(tiling.overlap * 100)), 6);
         addRow(fields, c, 3, helpBar, "Overlap (%):", tileOverlapField,
                 "Percentage of a tile overlapping with its neighbours (0-" + Math.round(Sam3ModelParameters.MAX_TILE_OVERLAP * 100) + "). \n"
-                        + "Should be larger than the objects, so each object is entirely visible on at least one tile.");
+                        + "Should be larger than the objects.");
+
+        mergeIoSThresholdField = new JTextField(String.valueOf(tiling.mergeIoSThreshold), 6);
+        addRow(fields, c, 4, helpBar, "Merge IoS threshold:", mergeIoSThresholdField,
+                "Two detections from different tiles are merged into  if their overlap area, divided by the area \n"
+                        + "of the smaller one (Intersection over Smaller), is above this value. \n"
+                        + "Lower = merges more readily (fewer duplicates, but close objects may be fused); higher = stricter.");
 
         Runnable updateEnabled = () -> {
             boolean enabled = useTilingCB.isSelected();
             tileWidthField.setEnabled(enabled);
             tileHeightField.setEnabled(enabled);
             tileOverlapField.setEnabled(enabled);
+            mergeIoSThresholdField.setEnabled(enabled);
         };
         useTilingCB.addActionListener(e -> updateEnabled.run());
         updateEnabled.run();
@@ -282,6 +291,18 @@ class Sam3AdvancedParametersDialog extends JDialog {
     }
 
     private void onOk() {
+        double maskScoreThreshold = parseDouble(maskThresholdField.getText(), params.getMaskScoreThreshold());
+        params.setMaskScoreThreshold(maskScoreThreshold);
+
+        int maxSideLengthDetect = parseInt(maskSideLengthField.getText(), params.getMaxSideLengthDetect());
+        if (maxSideLengthDetect <= 0) {
+            IJ.log("Mask side length of masks must be >0. using default value: " + params.getMaxSideLengthDetect());
+            maxSideLengthDetect = params.getMaxSideLengthDetect();
+        }
+        params.setMaxSideLengthDetect(maxSideLengthDetect);
+
+        params.setIncludeCoordinateEncoding(coordinateEncodingCB.isSelected());
+
         if (includeTracking) {
             String typedPath = trackingModelPathField.getText().trim();
             if (typedPath.isEmpty()) {
@@ -295,17 +316,6 @@ class Sam3AdvancedParametersDialog extends JDialog {
                 trackingModelPath = validated;
             }
         }
-
-        params.setMaskScoreThreshold(parseDouble(maskThresholdField.getText(), params.getMaskScoreThreshold()));
-
-        int maxSideLengthDetect = parseInt(maskSideLengthField.getText(), params.getMaxSideLengthDetect());
-        if (maxSideLengthDetect <= 0) {
-            IJ.log("Mask side length of masks must be >0. using default value: " + params.getMaxSideLengthDetect());
-            maxSideLengthDetect = params.getMaxSideLengthDetect();
-        }
-        params.setMaxSideLengthDetect(maxSideLengthDetect);
-
-        params.setIncludeCoordinateEncoding(coordinateEncodingCB.isSelected());
 
         if (!includeTracking) {
             TilingOptions tiling = params.getTilingOptions();
@@ -330,6 +340,13 @@ class Sam3AdvancedParametersDialog extends JDialog {
                 overlapPercent = tiling.overlap * 100;
             }
             tiling.overlap = overlapPercent / 100.0;
+
+            double mergeIoSThreshold =  parseDouble(mergeIoSThresholdField.getText(), tiling.mergeIoSThreshold);
+            if (mergeIoSThreshold <= 0 || mergeIoSThreshold >=1) {
+                IJ.log("Merge IoS threshold must be between 0 and 1. using previous value: " + tiling.mergeIoSThreshold);
+                mergeIoSThreshold = tiling.mergeIoSThreshold;
+            }
+            tiling.mergeIoSThreshold = mergeIoSThreshold;
         }
 
         if (includeTracking) {

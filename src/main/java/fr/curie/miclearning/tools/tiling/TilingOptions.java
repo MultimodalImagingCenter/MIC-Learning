@@ -1,11 +1,14 @@
 package fr.curie.miclearning.tools.tiling;
 
-// --- User Tiling Selection ---
+/**
+ * Options selected by user for the run
+ */
 public class TilingOptions {
     public boolean useTiling = false;
     public int tileWidth;
     public int tileHeight;
     public double overlap;
+    public double mergeIoSThreshold;
     public boolean defaultTileSize;
 
     public void reset() {
@@ -13,6 +16,7 @@ public class TilingOptions {
         tileWidth = -1;
         tileHeight = -1;
         overlap = 0.0;
+        mergeIoSThreshold = 0.5;
         defaultTileSize = true;
     }
 

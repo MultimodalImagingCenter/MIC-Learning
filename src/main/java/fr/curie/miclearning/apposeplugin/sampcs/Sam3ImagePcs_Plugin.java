@@ -354,6 +354,8 @@ public class Sam3ImagePcs_Plugin implements PlugIn {
         tiling.setWidthAndHeight(tileWidth > 0 ? tileWidth : tiling.tileWidth, tileHeight > 0 ? tileHeight : tiling.tileHeight);
         double overlapPercent = Double.parseDouble(Macro.getValue(options, "tile_overlap", String.valueOf(tiling.overlap * 100)));
         if (overlapPercent >= 0 && overlapPercent <= Sam3ModelParameters.MAX_TILE_OVERLAP * 100) tiling.overlap = overlapPercent / 100.0;
+        double mergeIoS = Double.parseDouble(Macro.getValue(options, "tile_merge_ios", String.valueOf(tiling.mergeIoSThreshold)));
+        if (mergeIoS > 0 && mergeIoS < 1) tiling.mergeIoSThreshold = mergeIoS;
 
         stackMode = (nFrames > 1 && options.contains("stack")) ? DetectionMode.MULTI_IMAGE : DetectionMode.SINGLE_IMAGE;
 
@@ -432,6 +434,7 @@ public class Sam3ImagePcs_Plugin implements PlugIn {
             Recorder.recordOption("tile_width", String.valueOf(tiling.tileWidth));
             Recorder.recordOption("tile_height", String.valueOf(tiling.tileHeight));
             Recorder.recordOption("tile_overlap", String.valueOf(tiling.overlap * 100));
+            Recorder.recordOption("tile_merge_ios", String.valueOf(tiling.mergeIoSThreshold));
         }
 
         if (outputOptions.addToRoiManagerBB) Recorder.recordOption("add_box_rois", String.valueOf(true));

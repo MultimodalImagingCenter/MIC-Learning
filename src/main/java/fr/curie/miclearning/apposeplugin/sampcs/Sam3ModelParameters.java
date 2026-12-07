@@ -38,14 +38,13 @@ public class Sam3ModelParameters {
 
     // for image only: tiling
     private final TilingOptions tilingOptions = new TilingOptions();
-    private double tileMergeThreshold = DEFAULT_TILE_MERGE_IOS;
-
 
     public Sam3ModelParameters() {
         tilingOptions.useTiling = false;
         tilingOptions.setWidthAndHeight(DEFAULT_TILE_SIZE, DEFAULT_TILE_SIZE);
         tilingOptions.overlap = DEFAULT_TILE_OVERLAP;
         tilingOptions.defaultTileSize = false;
+        tilingOptions.mergeIoSThreshold = DEFAULT_TILE_MERGE_IOS;
     }
 
     public double getConfidenceThreshold() {return confidenceThreshold;}
@@ -60,7 +59,6 @@ public class Sam3ModelParameters {
     public int getMaxSideLengthTrack() {return maxSideLengthTrack;}
     public int getNFrameToProcess() {return nFrameToProcess;}
     public TilingOptions getTilingOptions() {return tilingOptions;}
-    public double getTileMergeThreshold() {return tileMergeThreshold;}
 
     public void setConfidenceThreshold(double confidenceThreshold) {this.confidenceThreshold = confidenceThreshold;}
     public void setMaskScoreThreshold(double maskScoreThreshold) {this.maskScoreThreshold = maskScoreThreshold;}
@@ -73,6 +71,5 @@ public class Sam3ModelParameters {
     public void setMaxSideLengthDetect(int maxSideLengthDetect) {this.maxSideLengthDetect = maxSideLengthDetect;}
     public void setMaxSideLengthTrack(int maxSideLengthTrack) {this.maxSideLengthTrack = maxSideLengthTrack;}
     public void setNFrameToProcess(int nFrame) {this.nFrameToProcess = nFrame;}
-    public void setTileMergeThreshold(double tileMergeThreshold) {this.tileMergeThreshold = tileMergeThreshold;}
 
 }

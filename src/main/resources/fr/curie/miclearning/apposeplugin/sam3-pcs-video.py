@@ -436,7 +436,7 @@ for direction_data in ids_and_memories_dicts:
         for idx_obj, obj_memory in memory_dict.items():
             # predict this frame's mask for this already-tracked object
             mask_pred, iou_pred, obj_ptr, obj_score = track_model.step_video_masking(
-                encoded_img, **obj_memory.to_dict()
+                encoded_img, **obj_memory
             )
 
             # Skip storage for bad results

@@ -5,7 +5,7 @@ import ai.djl.modality.cv.output.Mask;
 import ai.djl.modality.cv.output.Rectangle;
 import ai.djl.repository.zoo.ZooModel;
 import fr.curie.miclearning.prediction.model.ModelConfig;
-import fr.curie.miclearning.tools.tiling.TileParameter;
+import fr.curie.miclearning.tools.tiling.Tile;
 import fr.curie.miclearning.tools.tiling.TiledDetectedObjects;
 import ij.IJ;
 import ij.ImagePlus;
@@ -236,7 +236,7 @@ public class DetectionUtils {
             String className = item.getClassName();
             BoundingBox box = item.getBoundingBox();
             double probability = item.getProbability();
-            TileParameter tileParameter = item.getTileParameter();
+            Tile tile = item.getTile();
 
             if (className == null || className.trim().isEmpty() || box == null) {
                 IJ.log("Warning: Detection ignored: empty class name or missing BoundingBox.");
@@ -266,7 +266,7 @@ public class DetectionUtils {
 
 
             // --- Create Bounding Box ROI ---
-            Roi boundingBoxRoi = createRoiFromBBRect(box, imageWidth, imageHeight, tileParameter);
+            Roi boundingBoxRoi = createRoiFromBBRect(box, imageWidth, imageHeight, tile);
             if (boundingBoxRoi == null) {
                 IJ.log("Warning: Could not create Bounding Box ROI for " + String.format("%s_%d_%.5f", className, countForClass, probability) + ". Skipping detection.");
                 continue;
@@ -302,18 +302,18 @@ public class DetectionUtils {
         return createRoiFromBBRect(box, imageWidth, imageHeight, null);
     }
 
-    private static Roi createRoiFromBBRect(BoundingBox box, int imageWidth, int imageHeight, TileParameter tileParameter) {
+    private static Roi createRoiFromBBRect(BoundingBox box, int imageWidth, int imageHeight, Tile tile) {
         Rectangle rectangle = box.getBounds();
         int x_offset = 0;
         int y_offset = 0;
         int tile_width = imageWidth;
         int tile_height = imageHeight;
-        if (tileParameter != null) {
-            if (tileParameter.validTile()) {
-                x_offset = tileParameter.x_offset;
-                y_offset = tileParameter.y_offset;
-                tile_width = tileParameter.tile_width;
-                tile_height = tileParameter.tile_height;
+        if (tile != null) {
+            if (tile.validTile()) {
+                x_offset = tile.x_offset;
+                y_offset = tile.y_offset;
+                tile_width = tile.tile_width;
+                tile_height = tile.tile_height;
             }
         }
 
@@ -357,7 +357,7 @@ public class DetectionUtils {
      * @param imageHeight   Height of the source ImagePlus
      * @return A ShapeRoi or null if probability distribution is missing
      */
-    private static Roi createRoiFromBBMask(Mask mask, int imageWidth, int imageHeight, TileParameter tileParameter) {
+    private static Roi createRoiFromBBMask(Mask mask, int imageWidth, int imageHeight, Tile tile) {
         float[][] probDist = mask.getProbDist(); // initial mask
         if (probDist == null || probDist.length == 0 || probDist[0].length == 0) {
             IJ.log("Warning: Mask probability distribution is null or empty.");
@@ -372,12 +372,12 @@ public class DetectionUtils {
         int y_offset = 0;
         int tile_width = imageWidth;
         int tile_height = imageHeight;
-        if (tileParameter != null) {
-            if (tileParameter.validTile()) {
-                x_offset = tileParameter.x_offset;
-                y_offset = tileParameter.y_offset;
-                tile_width = tileParameter.tile_width;
-                tile_height = tileParameter.tile_height;
+        if (tile != null) {
+            if (tile.validTile()) {
+                x_offset = tile.x_offset;
+                y_offset = tile.y_offset;
+                tile_width = tile.tile_width;
+                tile_height = tile.tile_height;
             }
         }
 
@@ -449,7 +449,7 @@ public class DetectionUtils {
      * @param imageHeight   Height of the source ImagePlus
      * @return A ShapeRoi or null if probability distribution is missing
      */
-    private static Roi createRoiFromBBMask(MaskByte mask, int imageWidth, int imageHeight, TileParameter tileParameter) {
+    private static Roi createRoiFromBBMask(MaskByte mask, int imageWidth, int imageHeight, Tile tile) {
         byte[][] probDist = mask.getMask(); // initial mask
         if (probDist == null || probDist.length == 0 || probDist[0].length == 0) {
             IJ.log("Warning: Mask probability distribution is null or empty.");
@@ -464,12 +464,12 @@ public class DetectionUtils {
         int y_offset = 0;
         int tile_width = imageWidth;
         int tile_height = imageHeight;
-        if (tileParameter != null) {
-            if (tileParameter.validTile()) {
-                x_offset = tileParameter.x_offset;
-                y_offset = tileParameter.y_offset;
-                tile_width = tileParameter.tile_width;
-                tile_height = tileParameter.tile_height;
+        if (tile != null) {
+            if (tile.validTile()) {
+                x_offset = tile.x_offset;
+                y_offset = tile.y_offset;
+                tile_width = tile.tile_width;
+                tile_height = tile.tile_height;
             }
         }
 
