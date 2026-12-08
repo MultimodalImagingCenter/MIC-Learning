@@ -82,20 +82,6 @@ def roi_tile_overlap(roi, tile):
         return inside, 1.0 if inside else 0.0
     return False, 0.0
 
-
-def choose_reference_tile(rois, tiles):
-    """Index of the tile fully containing the most ROIs."""
-    if len(tiles) == 1:
-        return 0
-    best_idx, best_key = 0, None
-    for tile_idx, tile in enumerate(tiles):
-        overlaps = [roi_tile_overlap(roi, tile) for roi in rois]
-        key = (sum(1 for inside, _ in overlaps if inside), sum(area for _, area in overlaps))
-        if best_key is None or key > best_key:
-            best_idx, best_key = tile_idx, key
-    return best_idx
-
-
 def rois_to_tile(rois, tile):
     """Keep the ROIs intersecting the tile, in tile-local pixel coordinates (boxes clipped to the tile).
     Returns (kept rois, number of dropped rois)."""
@@ -225,6 +211,8 @@ include_coordinate_encodings = includeCoordinateEncoding
 
 # tiling: list of [x, y, w, h] (pixels) - a single tile covering the whole image if tiling is not used
 tiles = [[int(v) for v in tile] for tile in tiles]
+# reference tiles: 1 list of [x, y, w, h] (pixels) per frame, with one tile per concept - null if no visual exemplars
+reference_tiles = referenceTiles
 tile_merge_threshold = tileMergeThreshold
 n_tiles = len(tiles)
 use_tiling = n_tiles > 1
@@ -256,10 +244,10 @@ for frame_idx, img in enumerate(images_bgr):
         log_to_java(f"   Slice {frame_idx + 1}")
 
     # -- 3.1 resolve each concept's prompts for this frame
-    # visual prompts are encoded on a single reference tile (the one holding most of the concept's ROIs),
+    # visual prompts are encoded on a single reference region (either tile automatically chosen or tile-size region chosen by user, done in java)
     # then re-used on the other tiles without coordinate encoding
-    visual_prompts_this_frame = visual_prompts[frame_idx] #get visual prompts for this frame only
-    concept_prompts = []  # per concept: None (skipped) or {"ref_tile": tile index or None (text only), "kwargs": encode_exemplars kwargs}
+    visual_prompts_this_frame = visual_prompts[frame_idx] #get visual prompts for this frame only, per concept
+    concept_prompts = []  # per concept: None (skipped) or {"ref_tile": tile coordinates or None (text only), "kwargs": encode_exemplars kwargs}
     for concept_idx in range(n_concepts):
         label = concept_labels[concept_idx]
         prompts = visual_prompts_this_frame[concept_idx]
@@ -278,13 +266,13 @@ for frame_idx, img in enumerate(images_bgr):
             concept_prompts.append({"ref_tile": None, "kwargs": prompts_kwargs})
             continue
 
-        ref_tile_idx = choose_reference_tile(visual_rois, tiles)
-        ref_tile = tiles[ref_tile_idx]
+        ref_tile = [int(v) for v in reference_tiles[frame_idx][concept_idx]]
         local_pos, dropped_pos = rois_to_tile(pos_rois, ref_tile)
         local_neg, dropped_neg = rois_to_tile(neg_rois, ref_tile)
         if use_tiling:
-            log_to_java(f"      concept '{label}': visual prompts encoded on tile {ref_tile_idx + 1} "
-                        f"(x={ref_tile[0]}, y={ref_tile[1]})")
+            tile_label = f", tile {tiles.index(ref_tile) + 1}" if ref_tile in tiles else ""
+            log_to_java(f"      concept '{label}': visual prompts encoded on reference region "
+                        f"(x={ref_tile[0]}, y={ref_tile[1]}, {ref_tile[2]}x{ref_tile[3]}{tile_label})")
         if dropped_pos + dropped_neg > 0:
             log_to_java(f"      Warning: concept '{label}': {dropped_pos} positive and {dropped_neg} negative "
                         f"visual prompt(s) outside the reference tile are ignored")
@@ -293,23 +281,23 @@ for frame_idx, img in enumerate(images_bgr):
             concept_prompts.append(None)
             continue
 
-        pos_box_list, pos_point_list = split_rois(local_pos, ref_tile[3], ref_tile[2]) #ref_tile[3] = width, ref_tile[2] = height
+        pos_box_list, pos_point_list = split_rois(local_pos, ref_tile[3], ref_tile[2]) #ref_tile[3] = height, ref_tile[2] = width
         neg_box_list, neg_point_list = split_rois(local_neg, ref_tile[3], ref_tile[2])
         prompts_kwargs.update(box_xy1xy2_norm_list=pos_box_list, point_xy_norm_list=pos_point_list,
                               negative_boxes_list=neg_box_list, negative_points_list=neg_point_list)
-        concept_prompts.append({"ref_tile": ref_tile_idx, "kwargs": prompts_kwargs})
+        concept_prompts.append({"ref_tile": tuple(ref_tile), "kwargs": prompts_kwargs})
 
     # -- 3.2 encode reference tiles first, and the visual exemplars from them
-    encoded_tiles = {}  # cache: tile index -> encoded tile (reference tiles only)
+    encoded_tiles = {}  # cache: (x, y, w, h) -> encoded region (reference regions only)
     exemplars_local = {}  # concept index -> exemplars used on the reference tile
     exemplars_cross = {}  # concept index -> exemplars used on the other tiles (no coordinate encoding - same as examplar_local)
     for concept_idx, setup in enumerate(concept_prompts):
         if setup is None or setup["ref_tile"] is None: #setup["ref_tile"] = txt prompt only
             continue
-        ref_tile_idx = setup["ref_tile"]
-        if ref_tile_idx not in encoded_tiles:
-            encoded_tiles[ref_tile_idx] = detect_model.encode_image(crop_tile(img, tiles[ref_tile_idx]), **imgenc_config_dict)
-        enc_ref = encoded_tiles[ref_tile_idx]
+        ref_key = setup["ref_tile"]  # (x, y, w, h) of the reference region
+        if ref_key not in encoded_tiles:
+            encoded_tiles[ref_key] = detect_model.encode_image(crop_tile(img, ref_key), **imgenc_config_dict)
+        enc_ref = encoded_tiles[ref_key]
         exemplars_local[concept_idx] = detect_model.encode_exemplars(
             enc_ref, **setup["kwargs"], include_coordinate_encodings=include_coordinate_encodings)
         if use_tiling:
@@ -325,7 +313,7 @@ for frame_idx, img in enumerate(images_bgr):
         tx, ty, tw, th = tile
         if use_tiling:
             log_to_java(f"      tile {tile_idx + 1}/{n_tiles}")
-        enc_img = encoded_tiles.pop(tile_idx, None)
+        enc_img = encoded_tiles.pop(tuple(tile), None)  # reuse the encoding if this tile is a reference region
         if enc_img is None:
             enc_img = detect_model.encode_image(crop_tile(img, tile), **imgenc_config_dict)
 
@@ -334,7 +322,7 @@ for frame_idx, img in enumerate(images_bgr):
                 continue
             if setup["ref_tile"] is None:  # text only
                 enc_exm = detect_model.encode_exemplars(enc_img, **setup["kwargs"])
-            elif setup["ref_tile"] == tile_idx:
+            elif setup["ref_tile"] == tuple(tile):  # this tile is the reference region
                 enc_exm = exemplars_local[concept_idx]
             else:
                 enc_exm = exemplars_cross[concept_idx]

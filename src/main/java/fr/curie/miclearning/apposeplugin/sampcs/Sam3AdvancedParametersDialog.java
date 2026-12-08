@@ -22,6 +22,8 @@ import java.io.File;
 import java.nio.file.Files;
 import java.nio.file.Paths;
 import java.util.List;
+import java.util.Map;
+import java.util.function.IntFunction;
 
 /**
  * Modal dialog for the rarely-tuned SAM3 detection parameters
@@ -41,9 +43,11 @@ class Sam3AdvancedParametersDialog extends JDialog {
             1f, BasicStroke.CAP_BUTT, BasicStroke.JOIN_MITER, 10f, new float[]{4f, 4f}, 0f);
 
     private final ImagePlus imp;
-    /** Overlay the image had before the dialog opened, restored when the dialog closes. */
+    /** Overlay the image had before the dialog opened, restored when the dialog closes. used if overlay modified by tile preview*/
     private final Overlay originalOverlay;
     private boolean previewShown = false;
+    /** Get the list of roi per concept for a frame. used to compute and display the reference tile. null for video*/
+    private final IntFunction<Map<String, List<double[]>>> visualRoisAtFrame;
 
     private final Sam3ModelParameters params;
     private final boolean includeTracking;
@@ -70,8 +74,8 @@ class Sam3AdvancedParametersDialog extends JDialog {
     private JTextField boxIouField;
 
     /** Shows the dialog with detection + tiling settings ; blocks until the dialog is closed. */
-    static void showForImage(Dialog owner, Sam3ModelParameters params, int minWidth, ImagePlus imp) {
-        new Sam3AdvancedParametersDialog(owner, params, false, null, minWidth, imp).setVisible(true);
+    static void showForImage(Dialog owner, Sam3ModelParameters params, int minWidth, ImagePlus imp,IntFunction<Map<String, List<double[]>>> visualRoisAtFrame) {
+        new Sam3AdvancedParametersDialog(owner, params, false, null, minWidth, imp, visualRoisAtFrame).setVisible(true);
     }
 
     /**
@@ -81,19 +85,21 @@ class Sam3AdvancedParametersDialog extends JDialog {
      * detection model for tracking), or {@code currentTrackingModelPath} if the dialog was canceled
      */
     static String showForVideo(Dialog owner, Sam3ModelParameters params, String currentTrackingModelPath, int minWidth) {
-        Sam3AdvancedParametersDialog dialog = new Sam3AdvancedParametersDialog(owner, params, true, currentTrackingModelPath, minWidth, null);
+        Sam3AdvancedParametersDialog dialog = new Sam3AdvancedParametersDialog(owner, params, true, currentTrackingModelPath, minWidth, null, null);
         dialog.setVisible(true);
         return dialog.trackingModelPath;
     }
 
     private Sam3AdvancedParametersDialog(Dialog owner, Sam3ModelParameters params, boolean includeTracking,
-                                          String currentTrackingModelPath, int minWidth, ImagePlus imp) {
+                                         String currentTrackingModelPath, int minWidth, ImagePlus imp,
+                                         IntFunction<Map<String, List<double[]>>> visualRoisAtFrame) {
         super(owner, "Advanced parameters", true);
         this.params = params;
         this.includeTracking = includeTracking;
         this.trackingModelPath = currentTrackingModelPath;
         this.imp = imp;
         this.originalOverlay = (imp != null) ? imp.getOverlay() : null;
+        this.visualRoisAtFrame = visualRoisAtFrame;
 
         // dispose() fires windowClosed, whether the dialog is closed with OK, Cancel or the window's X button
         addWindowListener(new WindowAdapter() {
