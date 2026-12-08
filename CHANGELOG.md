@@ -21,6 +21,9 @@
   - New "Tiling" section in `Sam3AdvancedParametersDialog` (image only): "Use tiling" checkbox, tile width, tile 
     height, overlap and IoS.
   - Macro-recordable (`tiling`, `tile_width`, `tile_height`, `tile_overlap`, `tile_merge_ios` options).
+  - Tile preview: while `Sam3AdvancedParametersDialog` is open and "Use tiling" is checked, the tiles are drawn on 
+    the image as an overlay (translucent red fill, so the overlapping areas look darker, + dashed red outline). 
+    `Sam3AdvancedParametersDialog.showForImage` now takes the `ImagePlus` to preview the tiles on.
   - Visual prompts are encoded on a single reference tile (the one fully containing most of the concept's ROIs), 
     then re-used on the other tiles without coordinate encoding. Text prompts are encoded on every tile.
   - Merge of the detections from different tiles (`merge_tile_detections`): per concept, 2 detections from 

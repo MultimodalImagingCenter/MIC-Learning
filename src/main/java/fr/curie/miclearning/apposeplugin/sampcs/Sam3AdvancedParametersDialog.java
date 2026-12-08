@@ -3,16 +3,25 @@ package fr.curie.miclearning.apposeplugin.sampcs;
 import fr.curie.miclearning.apposeplugin.DialogHelpBar;
 import fr.curie.miclearning.apposeplugin.DialogUiSupport;
 import fr.curie.miclearning.apposeplugin.ModelPathDialogs;
+import fr.curie.miclearning.tools.tiling.Tile;
 import fr.curie.miclearning.tools.tiling.TilingOptions;
 import fr.curie.miclearning.tools.tiling.TilingUtils;
 import ij.IJ;
+import ij.ImagePlus;
 import ij.Prefs;
+import ij.gui.Overlay;
+import ij.gui.Roi;
 
 import javax.swing.*;
 import java.awt.*;
+import java.awt.event.FocusAdapter;
+import java.awt.event.FocusEvent;
+import java.awt.event.WindowAdapter;
+import java.awt.event.WindowEvent;
 import java.io.File;
 import java.nio.file.Files;
 import java.nio.file.Paths;
+import java.util.List;
 
 /**
  * Modal dialog for the rarely-tuned SAM3 detection parameters
@@ -22,6 +31,19 @@ import java.nio.file.Paths;
 class Sam3AdvancedParametersDialog extends JDialog {
 
     private static final String PREF_LAST_TRACK_MODEL_KEY = "miclearning.lastmodeldir.videopcs.trackingmodel";
+
+    /** Above this number of tiles, the preview is not drawn (too many ROIs would freeze ImageJ). */
+    private static final int MAX_PREVIEW_TILES = 1000;
+    private static final Color TILE_OUTLINE_COLOR = Color.RED;
+    private static final Color TILE_FILL_COLOR = new Color(255, 0, 0, 35); // translucent red
+    /** 1 px dashed line: 4 px drawn, 4 px gap. */
+    private static final BasicStroke TILE_OUTLINE_STROKE = new BasicStroke(
+            1f, BasicStroke.CAP_BUTT, BasicStroke.JOIN_MITER, 10f, new float[]{4f, 4f}, 0f);
+
+    private final ImagePlus imp;
+    /** Overlay the image had before the dialog opened, restored when the dialog closes. */
+    private final Overlay originalOverlay;
+    private boolean previewShown = false;
 
     private final Sam3ModelParameters params;
     private final boolean includeTracking;
@@ -33,9 +55,13 @@ class Sam3AdvancedParametersDialog extends JDialog {
 
     private JCheckBox useTilingCB;
     private JTextField tileWidthField;
+    private int currentTileWidth;
     private JTextField tileHeightField;
+    private int currentTileHeight;
     private JTextField tileOverlapField;
+    private double currentTileOverlap; // in percent, [0, MAX_TILE_OVERLAP * 100]
     private JTextField mergeIoSThresholdField;
+    private final Overlay overlay = new Overlay();
 
     private JTextField trackingModelPathField;
     private JTextField trackThresholdField;
@@ -44,8 +70,8 @@ class Sam3AdvancedParametersDialog extends JDialog {
     private JTextField boxIouField;
 
     /** Shows the dialog with detection + tiling settings ; blocks until the dialog is closed. */
-    static void showForImage(Dialog owner, Sam3ModelParameters params, int minWidth) {
-        new Sam3AdvancedParametersDialog(owner, params, false, null, minWidth).setVisible(true);
+    static void showForImage(Dialog owner, Sam3ModelParameters params, int minWidth, ImagePlus imp) {
+        new Sam3AdvancedParametersDialog(owner, params, false, null, minWidth, imp).setVisible(true);
     }
 
     /**
@@ -55,18 +81,27 @@ class Sam3AdvancedParametersDialog extends JDialog {
      * detection model for tracking), or {@code currentTrackingModelPath} if the dialog was canceled
      */
     static String showForVideo(Dialog owner, Sam3ModelParameters params, String currentTrackingModelPath, int minWidth) {
-        Sam3AdvancedParametersDialog dialog = new Sam3AdvancedParametersDialog(owner, params, true, currentTrackingModelPath, minWidth);
+        Sam3AdvancedParametersDialog dialog = new Sam3AdvancedParametersDialog(owner, params, true, currentTrackingModelPath, minWidth, null);
         dialog.setVisible(true);
         return dialog.trackingModelPath;
     }
 
     private Sam3AdvancedParametersDialog(Dialog owner, Sam3ModelParameters params, boolean includeTracking,
-                                          String currentTrackingModelPath, int minWidth) {
+                                          String currentTrackingModelPath, int minWidth, ImagePlus imp) {
         super(owner, "Advanced parameters", true);
         this.params = params;
         this.includeTracking = includeTracking;
         this.trackingModelPath = currentTrackingModelPath;
+        this.imp = imp;
+        this.originalOverlay = (imp != null) ? imp.getOverlay() : null;
 
+        // dispose() fires windowClosed, whether the dialog is closed with OK, Cancel or the window's X button
+        addWindowListener(new WindowAdapter() {
+            @Override
+            public void windowClosed(WindowEvent e) {
+                restoreOverlay();
+            }
+        });
 
         JPanel content = new JPanel();
         content.setLayout(new BoxLayout(content, BoxLayout.Y_AXIS));
@@ -82,7 +117,7 @@ class Sam3AdvancedParametersDialog extends JDialog {
             content.add(Box.createVerticalStrut(8));
         }
         content.add(buildDetectionSettingsPanel(helpBar));
-        if (!includeTracking) { // tiling included if not image
+        if (!includeTracking) { // tiling included if image
             content.add(Box.createVerticalStrut(8));
             content.add(buildTilingPanel(helpBar));
         }
@@ -216,34 +251,117 @@ class Sam3AdvancedParametersDialog extends JDialog {
         tileWidthField = new JTextField(String.valueOf(tiling.tileWidth), 6);
         addRow(fields, c, 1, helpBar, "Tile width (px):", tileWidthField,
                 "Width of each tile, in pixels. Each tile is resized to the segmentation masks side length before detection.");
+        tileWidthField.addActionListener(e -> refreshTilePreview());
+        tileWidthField.addFocusListener(onFocusLost(this::refreshTilePreview));
+        currentTileWidth = tiling.tileWidth;
 
         tileHeightField = new JTextField(String.valueOf(tiling.tileHeight), 6);
         addRow(fields, c, 2, helpBar, "Tile height (px):", tileHeightField,
                 "Height of each tile, in pixels.");
+        tileHeightField.addActionListener(e -> refreshTilePreview());
+        tileHeightField.addFocusListener(onFocusLost(this::refreshTilePreview));
+        currentTileHeight = tiling.tileHeight;
 
-        tileOverlapField = new JTextField(String.valueOf(Math.round(tiling.overlap * 100)), 6);
+        tileOverlapField = new JTextField(formatPercent(clampOverlap(tiling.overlap * 100)), 6);
         addRow(fields, c, 3, helpBar, "Overlap (%):", tileOverlapField,
                 "Percentage of a tile overlapping with its neighbours (0-" + Math.round(Sam3ModelParameters.MAX_TILE_OVERLAP * 100) + "). \n"
                         + "Should be larger than the objects.");
+        tileOverlapField.addActionListener(e -> refreshTilePreview());
+        tileOverlapField.addFocusListener(onFocusLost(this::refreshTilePreview));
+        currentTileOverlap = clampOverlap(tiling.overlap * 100);
 
         mergeIoSThresholdField = new JTextField(String.valueOf(tiling.mergeIoSThreshold), 6);
         addRow(fields, c, 4, helpBar, "Merge IoS threshold:", mergeIoSThresholdField,
-                "Two detections from different tiles are merged into  if their overlap area, divided by the area \n"
+                "Two detections from different tiles are merged into one if their overlap area, divided by the area \n"
                         + "of the smaller one (Intersection over Smaller), is above this value. \n"
                         + "Lower = merges more readily (fewer duplicates, but close objects may be fused); higher = stricter.");
 
         Runnable updateEnabled = () -> {
-            boolean enabled = useTilingCB.isSelected();
-            tileWidthField.setEnabled(enabled);
-            tileHeightField.setEnabled(enabled);
-            tileOverlapField.setEnabled(enabled);
-            mergeIoSThresholdField.setEnabled(enabled);
+            boolean enable = useTilingCB.isSelected();
+            tileWidthField.setEnabled(enable);
+            tileHeightField.setEnabled(enable);
+            tileOverlapField.setEnabled(enable);
+            mergeIoSThresholdField.setEnabled(enable);
+            updateTileOverlay();
         };
         useTilingCB.addActionListener(e -> updateEnabled.run());
         updateEnabled.run();
 
         panel.add(fields, BorderLayout.CENTER);
         return panel;
+    }
+
+    private void updateTileOverlay() {
+        if (!useTilingCB.isSelected()) {
+            restoreOverlay();
+            return;
+        }
+        // computeTiles clamps the tile size to the image size: the user's value is kept as typed, only the preview is clamped
+        List<Tile> tiles = TilingUtils.computeTiles(imp.getWidth(), imp.getHeight(), currentTileWidth, currentTileHeight, currentTileOverlap / 100);
+        if (tiles.size() > MAX_PREVIEW_TILES) {
+            restoreOverlay();
+            IJ.showStatus("Tiling preview: too many tiles to display (" + tiles.size() + ")");
+            return;
+        }
+        overlay.clear();
+        // each tile gets two Rois: a translucent fill + an outline.
+        for (Tile tile : tiles) {
+            Roi fill = new Roi(tile.x_offset, tile.y_offset, tile.tile_width, tile.tile_height);
+            fill.setFillColor(TILE_FILL_COLOR);
+            overlay.add(fill);
+        }
+        for (Tile tile : tiles) {
+            Roi outline = new Roi(tile.x_offset, tile.y_offset, tile.tile_width, tile.tile_height);
+            outline.setStrokeColor(TILE_OUTLINE_COLOR);
+            outline.setStroke(TILE_OUTLINE_STROKE);
+            overlay.add(outline);
+        }
+        imp.setOverlay(overlay); // setOverlay also redraws the image
+        previewShown = true;
+    }
+
+    /** Puts back the overlay the image had before the dialog opened, if the tile preview replaced it. */
+    private void restoreOverlay() {
+        if (!previewShown) return;
+        imp.setOverlay(originalOverlay);
+        previewShown = false;
+    }
+
+    /** Builds a FocusListener that runs {@code action} when the component loses focus. */
+    private static FocusAdapter onFocusLost(Runnable action) {
+        return new FocusAdapter() {
+            @Override
+            public void focusLost(FocusEvent e) {
+                action.run();
+            }
+        };
+    }
+
+    /** Parses a strictly positive integer; returns {@code fallback} if the text is not a number or is <= 0. */
+    private int parsePositiveInt(String text, int fallback) {
+        int value = parseInt(text, fallback);
+        return (value > 0) ? value : fallback;
+    }
+
+    private double clampOverlap(double value) {
+        return Math.max(0, Math.min(Sam3ModelParameters.MAX_TILE_OVERLAP * 100, value));
+    }
+
+    /** Formats a percentage without a trailing ".0" when it is a whole number (20.0 -> "20", 12.5 -> "12.5"). */
+    private static String formatPercent(double value) {
+        return (value == Math.rint(value)) ? String.valueOf((long) value) : String.valueOf(value);
+    }
+
+    /** Reads the tile fields (keeping the last valid value on an invalid entry) and redraws the preview. */
+    private void refreshTilePreview() {
+        currentTileWidth = parsePositiveInt(tileWidthField.getText(), currentTileWidth);
+        currentTileHeight = parsePositiveInt(tileHeightField.getText(), currentTileHeight);
+        currentTileOverlap = clampOverlap(parseDouble(tileOverlapField.getText(), currentTileOverlap));
+
+        tileWidthField.setText(String.valueOf(currentTileWidth));
+        tileHeightField.setText(String.valueOf(currentTileHeight));
+        tileOverlapField.setText(formatPercent(currentTileOverlap));
+        updateTileOverlay();
     }
 
     private JPanel buildTrackingSettingsPanel(DialogHelpBar helpBar) {
@@ -321,28 +439,13 @@ class Sam3AdvancedParametersDialog extends JDialog {
             TilingOptions tiling = params.getTilingOptions();
             tiling.useTiling = useTilingCB.isSelected();
 
-            int tileWidth = parseInt(tileWidthField.getText(), tiling.tileWidth);
-            if (tileWidth <= 0) {
-                IJ.log("Tile width must be >0. using previous value: " + tiling.tileWidth);
-                tileWidth = tiling.tileWidth;
-            }
-            int tileHeight = parseInt(tileHeightField.getText(), tiling.tileHeight);
-            if (tileHeight <= 0) {
-                IJ.log("Tile height must be >0. using previous value: " + tiling.tileHeight);
-                tileHeight = tiling.tileHeight;
-            }
-            tiling.setWidthAndHeight(tileWidth, tileHeight);
+            // the fields may have been edited without pressing Enter nor leaving them: read them one last time
+            refreshTilePreview();
+            tiling.setWidthAndHeight(currentTileWidth, currentTileHeight);
+            tiling.overlap = currentTileOverlap / 100.0;
 
-            double overlapPercent = parseDouble(tileOverlapField.getText(), tiling.overlap * 100);
-            if (overlapPercent < 0 || overlapPercent > Sam3ModelParameters.MAX_TILE_OVERLAP * 100) {
-                IJ.log("Tile overlap must be between 0 and " + Math.round(Sam3ModelParameters.MAX_TILE_OVERLAP * 100)
-                        + "%. using previous value: " + Math.round(tiling.overlap * 100) + "%");
-                overlapPercent = tiling.overlap * 100;
-            }
-            tiling.overlap = overlapPercent / 100.0;
-
-            double mergeIoSThreshold =  parseDouble(mergeIoSThresholdField.getText(), tiling.mergeIoSThreshold);
-            if (mergeIoSThreshold <= 0 || mergeIoSThreshold >=1) {
+            double mergeIoSThreshold = parseDouble(mergeIoSThresholdField.getText(), tiling.mergeIoSThreshold);
+            if (mergeIoSThreshold <= 0 || mergeIoSThreshold >= 1) {
                 IJ.log("Merge IoS threshold must be between 0 and 1. using previous value: " + tiling.mergeIoSThreshold);
                 mergeIoSThreshold = tiling.mergeIoSThreshold;
             }
