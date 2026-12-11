@@ -1,5 +1,5 @@
 # Changelog
-## [Unreleased]
+## [1.4.2] - 2026-12-11
 ### Added
 - Link to MIC-Learner in the "instruction to download SAM2" window, in `PvsVideoDialog`.
 - **Frame range selection and bidirectional tracking in SAM PVS plugin** (`SamPvsVideo_Plugin`):

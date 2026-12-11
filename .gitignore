@@ -74,5 +74,6 @@ src/main/resources/log4j2.xml
 hs_err_pid*
 replay_pid*
 
-
+*.pyc
 /docs/
+__pycache__/
