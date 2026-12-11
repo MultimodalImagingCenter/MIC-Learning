@@ -1,6 +1,7 @@
 package fr.curie.miclearning.apposeplugin.sampcs;
 
 import fr.curie.miclearning.apposeplugin.DialogHelpBar;
+import fr.curie.miclearning.apposeplugin.PromptRois;
 import fr.curie.miclearning.apposeplugin.RoiGroupOption;
 import fr.curie.miclearning.apposeplugin.RoiGroupOptionWithCoverage;
 import fr.curie.miclearning.tools.detection.DetectionUtils;
@@ -15,8 +16,9 @@ import java.awt.event.MouseAdapter;
 import java.awt.event.MouseEvent;
 import java.util.ArrayList;
 import java.util.Collections;
-import java.util.List;
+import java.util.LinkedHashMap;
 import java.util.Map;
+import java.util.List;
 
 import static ij.plugin.frame.RoiManager.getRoiManager;
 
@@ -65,7 +67,6 @@ public class Sam3ImageDialog extends Sam3ConceptDialogBase {
         // start with one empty concept row
         tableModel.addConcept();
     }
-
 
     @Override
     JPanel buildConceptsPanel() {
@@ -136,8 +137,8 @@ public class Sam3ImageDialog extends Sam3ConceptDialogBase {
         addLabeledField(fieldsPanel, c, 0, "Confidence threshold:", confidenceField, confidenceHint);
 
         JButton advancedButton = new JButton("Advanced parameters...");
-        advancedButton.addActionListener(e -> Sam3AdvancedParametersDialog.showForImage(this, modelParams, getWidth()));
-        helpBar.attachHelp(advancedButton, "Mask score threshold, segmentation mask side length, and coordinate encoding ");
+        advancedButton.addActionListener(e -> Sam3AdvancedParametersDialog.showForImage(this, modelParams, getWidth(), imp, this::visualRoisAtFrame));
+        helpBar.attachHelp(advancedButton, "Mask score threshold, segmentation mask side length, coordinate encoding and tiling (for small objects in large images)");
         c.anchor = GridBagConstraints.EAST;
         c.gridx = 2; c.weightx = 1.0;
         fieldsPanel.add(advancedButton, c);
@@ -188,6 +189,31 @@ public class Sam3ImageDialog extends Sam3ConceptDialogBase {
             options.add(new RoiGroupOptionWithCoverage(entry.getKey(), entry.getValue(), totalFrames));
         }
         return options;
+    }
+
+    // === tiling ===
+    /**
+     * Visual ROIs of each concept on a frame, used to preview the reference tile:
+     * for each concept the list of ROIs from the positive group, or from the negative one if there is no positive group (or empty positive group).
+     * No entry if the concept has no visual group/no ROI on the frame
+     *
+     * @param frame 1-based frame (stack slice)
+     * @return concept name -> ROIs ([x, y, w, h] boxes / [x, y] points), in table order (same rule as the run)
+     */
+    Map<String, List<double[]>> visualRoisAtFrame(int frame) {
+        Map<String, List<double[]>> result = new LinkedHashMap<>(); // keeps the table order
+        List<PcsConcept> currentConcepts = tableModel.getConcepts();
+        List<Roi> currentRoisAtFrame = roiPromptExtractor.getRoisAtFrame(getRoiManager().getRoisAsArray(), axis, frame);
+        for (PcsConcept concept : currentConcepts) {
+            if (concept.isPositiveVisualUsed() || concept.isNegativeVisualUsed()) {
+                Integer negativeGroup = concept.getNegativeVisualGroup();
+                Integer positiveGroup = concept.getPositiveVisualGroup();
+                PromptRois promptRois = roiPromptExtractor.buildPromptRois(currentRoisAtFrame, positiveGroup, negativeGroup, false); // false turns area ROIs into boxes
+                if (promptRois.hasPositive()) result.put(concept.getName(), promptRois.getPositive());
+                else if (promptRois.hasNegative()) result.put(concept.getName(), promptRois.getNegative());
+            }
+        }
+        return result;
     }
 
     // ==== OK / Cancel ====

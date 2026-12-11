@@ -48,6 +48,7 @@ public class FrameRangeSelector {
     private final JCheckBox bidirectionalCB;
 
     private final List<Runnable> promptFrameListeners = new ArrayList<>();
+    private final List<Runnable> rangeListeners = new ArrayList<>();
 
     private boolean updating = false; // re-entrancy guard while a field is being set
 
@@ -57,6 +58,15 @@ public class FrameRangeSelector {
      * @param helpBar  optional help bar to attach hover hints / warnings to
      */
     public FrameRangeSelector(ImagePlus imp, int nFrames, DialogHelpBar helpBar) {
+        this(imp, nFrames, helpBar, "Prompt frame:",
+                "Frame where the prompt (text and/or ROIs) is defined - segmentation starts here.");
+    }
+
+    /**
+     * @param promptLabel label of the middle (prompt frame) column
+     * @param promptHint  hover hint of the middle (prompt frame) column
+     */
+    public FrameRangeSelector(ImagePlus imp, int nFrames, DialogHelpBar helpBar, String promptLabel, String promptHint) {
         this.imp = imp;
         this.nFrames = nFrames;
         this.helpBar = helpBar;
@@ -65,8 +75,10 @@ public class FrameRangeSelector {
         GridBagConstraints c = new GridBagConstraints();
         c.insets = new Insets(2, 4, 2, 4);
 
-        firstField = new JTextField("1", 5);
-        promptField = new JTextField("1", 5);
+        // start on the frame currently displayed (the live navigation below must not move the image to frame 1)
+        String currentFrame = String.valueOf(imp != null ? clamp(imp.getCurrentSlice()) : 1);
+        firstField = new JTextField(currentFrame, 5);
+        promptField = new JTextField(currentFrame, 5);
         lastField = new JTextField(String.valueOf(nFrames), 5);
         bidirectionalCB = new JCheckBox("Bidirectional", false);
 
@@ -75,7 +87,7 @@ public class FrameRangeSelector {
         JButton lastBtn = new JButton("Use current frame");
 
         firstLabel = addColumn(c, 0, "First frame:", firstField, firstBtn);
-        JLabel promptLabel = addColumn(c, 1, "Prompt frame:", promptField, promptBtn);
+        JLabel promptJLabel = addColumn(c, 1, promptLabel, promptField, promptBtn);
         JLabel lastLabel = addColumn(c, 2, "Last frame:", lastField, lastBtn);
 
         c.gridx = 0;
@@ -107,18 +119,29 @@ public class FrameRangeSelector {
         addLiveNavigateListener(promptField);
         addLiveNavigateListener(lastField);
 
-        bidirectionalCB.addItemListener(e -> setFirstFrameEditable(bidirectionalCB.isSelected()));
+        bidirectionalCB.addItemListener(e -> {
+            boolean bidirectional = bidirectionalCB.isSelected();
+            setFirstFrameEditable(bidirectional);
+            if (bidirectional) {
+                updating = true; // go back to the start of the video, without moving the image away from the prompt frame
+                try {
+                    firstField.setText("1");
+                } finally {
+                    updating = false;
+                }
+            }
+            notifyRangeChanged();
+        });
         setFirstFrameEditable(false); // not bidirectional by default
 
 
         if (helpBar != null) {
             String firstHint = "First frame to segment when going backward. Only used if \"Bidirectional\" is checked.";
-            String promptHint = "Frame where the prompt (text and/or ROIs) is defined - segmentation starts here.";
             String lastHint = "Last frame to segment, going forward from the prompt frame.";
             helpBar.attachHelp(firstField, firstHint);
             helpBar.attachHelp(firstLabel, firstHint);
             helpBar.attachHelp(promptField, promptHint);
-            helpBar.attachHelp(promptLabel, promptHint);
+            helpBar.attachHelp(promptJLabel, promptHint);
             helpBar.attachHelp(lastField, lastHint);
             helpBar.attachHelp(lastLabel, lastHint);
             helpBar.attachHelp(bidirectionalCB, "If checked, segmentation also runs backward from the prompt frame down to \"First frame\".");
@@ -180,6 +203,7 @@ public class FrameRangeSelector {
             @Override public void changedUpdate(DocumentEvent e) { navigate(); }
 
             private void navigate() {
+                if (updating) return; // programmatic update: the caller decides where the image goes
                 try {
                     navigateImageTo(clamp(Integer.parseInt(field.getText().trim())));
                 } catch (NumberFormatException ignored) {
@@ -243,6 +267,7 @@ public class FrameRangeSelector {
                 notifyPromptFrameChanged();
             }
             navigateImageTo(value);
+            notifyRangeChanged();
         } finally {
             updating = false;
         }
@@ -270,6 +295,7 @@ public class FrameRangeSelector {
 
             navigateImageTo(value);
             notifyPromptFrameChanged();
+            notifyRangeChanged();
         } finally {
             updating = false;
         }
@@ -291,6 +317,7 @@ public class FrameRangeSelector {
                 notifyPromptFrameChanged();
             }
             navigateImageTo(value);
+            notifyRangeChanged();
         } finally {
             updating = false;
         }
@@ -315,6 +342,18 @@ public class FrameRangeSelector {
 
     private void notifyPromptFrameChanged() {
         for (Runnable r : promptFrameListeners) r.run();
+    }
+
+    /**
+     * Registered callbacks fire whenever any bound (first, prompt, last) settles on a new value,
+     * or the "Bidirectional" checkbox is toggled.
+     */
+    public void addRangeChangeListener(Runnable listener) {
+        rangeListeners.add(listener);
+    }
+
+    private void notifyRangeChanged() {
+        for (Runnable r : rangeListeners) r.run();
     }
 
     /** Programmatically sets the prompt frame and fires listeners. */

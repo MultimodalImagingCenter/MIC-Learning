@@ -8,6 +8,7 @@ import fr.curie.miclearning.tools.detection.DetectionUtils;
 import fr.curie.miclearning.tools.detection.DetectionUtils.DetectionMode;
 import fr.curie.miclearning.tools.detection.MultiFrameDataManager;
 import fr.curie.miclearning.tools.detection.ProcessedDetection;
+import fr.curie.miclearning.tools.tiling.TilingOptions;
 import ij.IJ;
 import ij.ImagePlus;
 import ij.Macro;
@@ -19,6 +20,7 @@ import ij.process.ImageConverter;
 import org.apposed.appose.BuildException;
 import org.apposed.appose.TaskException;
 
+import java.awt.Point;
 import java.io.IOException;
 import java.util.*;
 import java.util.concurrent.*;
@@ -346,6 +348,17 @@ public class Sam3ImagePcs_Plugin implements PlugIn {
         if (maxSideLength <= 0) maxSideLength = detectionParams.getMaxSideLengthDetect();
         detectionParams.setMaxSideLengthDetect(maxSideLength);
 
+        TilingOptions tiling = detectionParams.getTilingOptions();
+        tiling.useTiling = options.matches("(?s).*\\btiling\\b.*");
+        int tileWidth = Integer.parseInt(Macro.getValue(options, "tile_width", String.valueOf(tiling.tileWidth)));
+        int tileHeight = Integer.parseInt(Macro.getValue(options, "tile_height", String.valueOf(tiling.tileHeight)));
+        tiling.setWidthAndHeight(tileWidth > 0 ? tileWidth : tiling.tileWidth, tileHeight > 0 ? tileHeight : tiling.tileHeight);
+        double overlapPercent = Double.parseDouble(Macro.getValue(options, "tile_overlap", String.valueOf(tiling.overlap * 100)));
+        if (overlapPercent >= 0 && overlapPercent <= Sam3ModelParameters.MAX_TILE_OVERLAP * 100) tiling.overlap = overlapPercent / 100.0;
+        double mergeIoS = Double.parseDouble(Macro.getValue(options, "tile_merge_ios", String.valueOf(tiling.mergeIoSThreshold)));
+        if (mergeIoS > 0 && mergeIoS < 1) tiling.mergeIoSThreshold = mergeIoS;
+        parseReferenceTiles(Macro.getValue(options, "reference_tiles", ""), tiling.manualReferences);
+
         stackMode = (nFrames > 1 && options.contains("stack")) ? DetectionMode.MULTI_IMAGE : DetectionMode.SINGLE_IMAGE;
 
         outputOptions = new DetectionUtils.OutputOptions();
@@ -357,6 +370,37 @@ public class Sam3ImagePcs_Plugin implements PlugIn {
         outputOptions.createInstanceMaskPerClass = Boolean.parseBoolean(Macro.getValue(options, "create_instance_mask_per_class", "false"))
                 || options.contains("create_instance_mask_per_class ");
 
+    }
+
+    /**
+     * Parses the manual reference regions of the macro option {@code reference_tiles=frame:x:y,frame:x:y}.
+     * An invalid entry is logged and skipped.
+     *
+     * @param text   the option value, may be empty
+     * @param target frame (1-based) -> top-left corner of the region, filled by this method
+     */
+    private void parseReferenceTiles(String text, Map<Integer, Point> target) {
+        if (text == null || text.trim().isEmpty()) return;
+        for (String entry : text.split(",")) {
+            String[] parts = entry.trim().split(":");
+            try {
+                if (parts.length != 3) throw new NumberFormatException();
+                int frame = Integer.parseInt(parts[0].trim());
+                int x = Integer.parseInt(parts[1].trim());
+                int y = Integer.parseInt(parts[2].trim());
+                if (frame < 1 || x < 0 || y < 0) throw new NumberFormatException();
+                target.put(frame, new Point(x, y));
+            } catch (NumberFormatException e) {
+                IJ.log("Warning: invalid reference tile \"" + entry + "\" (expected frame:x:y) - ignored.");
+            }
+        }
+    }
+
+    /** Formats the manual reference regions as {@code frame:x:y,frame:x:y}, sorted by frame. */
+    private static String formatReferenceTiles(Map<Integer, Point> references) {
+        return new TreeMap<>(references).entrySet().stream()
+                .map(e -> e.getKey() + ":" + e.getValue().x + ":" + e.getValue().y)
+                .collect(Collectors.joining(","));
     }
 
     /** Parses a trimmed integer, or {@code null} when the text is empty. */
@@ -417,6 +461,18 @@ public class Sam3ImagePcs_Plugin implements PlugIn {
         Recorder.recordOption("mask_threshold", String.valueOf(detectionParams.getMaskScoreThreshold()));
         Recorder.recordOption("max_side_length", String.valueOf(detectionParams.getMaxSideLengthDetect()));
 
+        TilingOptions tiling = detectionParams.getTilingOptions();
+        if (tiling.useTiling) {
+            Recorder.recordOption("tiling");
+            Recorder.recordOption("tile_width", String.valueOf(tiling.tileWidth));
+            Recorder.recordOption("tile_height", String.valueOf(tiling.tileHeight));
+            Recorder.recordOption("tile_overlap", String.valueOf(tiling.overlap * 100));
+            Recorder.recordOption("tile_merge_ios", String.valueOf(tiling.mergeIoSThreshold));
+            if (!tiling.manualReferences.isEmpty()) {
+                Recorder.recordOption("reference_tiles", formatReferenceTiles(tiling.manualReferences));
+            }
+        }
+
         if (outputOptions.addToRoiManagerBB) Recorder.recordOption("add_box_rois", String.valueOf(true));
         if (outputOptions.addToRoiManagerShapes) Recorder.recordOption("add_shape_rois", String.valueOf(true));
         if (outputOptions.createInstanceMask) Recorder.recordOption("create_instance_mask", String.valueOf(true));
@@ -433,6 +489,24 @@ public class Sam3ImagePcs_Plugin implements PlugIn {
         IJ.log("model: " + modelPath);
         IJ.log("confidence threshold: " + detectionParams.getConfidenceThreshold());
         IJ.log("mask score threshold: " + detectionParams.getMaskScoreThreshold());
+        TilingOptions tiling = detectionParams.getTilingOptions();
+        if (tiling.useTiling) {
+            int nTiles = Sam3ImagePythonRunner.computeTiles(detectionParams, imp.getWidth(), imp.getHeight()).size();
+            IJ.log("tiling: tile " + tiling.tileWidth + "x" + tiling.tileHeight + " px, overlap " + Math.round(tiling.overlap * 100)
+                    + "% -> " + nTiles + " tile(s) per frame");
+            if (nTiles == 1) IJ.log("   Warning: the tile covers the whole image, tiling has no effect.");
+            // only the processed frames matter: the current slice in single-image mode, every frame otherwise
+            Map<Integer, Point> usedReferences = new TreeMap<>(tiling.manualReferences);
+            if (stackMode == DetectionMode.SINGLE_IMAGE) usedReferences.keySet().retainAll(Collections.singleton(current_slice));
+            if (usedReferences.isEmpty()) {
+                IJ.log("reference tile: automatic");
+            } else {
+                String manualFrames = usedReferences.entrySet().stream()
+                        .map(e -> "frame " + e.getKey() + " (x=" + e.getValue().x + ", y=" + e.getValue().y + ")")
+                        .collect(Collectors.joining(", "));
+                IJ.log("reference tile: manual on " + manualFrames + ", automatic elsewhere");
+            }
+        }
         IJ.log("number of concept(s): " + concepts.size());
         for (PcsConcept concept : concepts) {
             StringBuilder line = new StringBuilder("  - ").append(concept.getName())

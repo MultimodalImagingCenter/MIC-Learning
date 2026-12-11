@@ -1,4 +1,56 @@
 # Changelog
+## [Unreleased]
+### Added
+- Link to MIC-Learner in the "instruction to download SAM2" window, in `PvsVideoDialog`.
+- **Frame range selection and bidirectional tracking in SAM PVS plugin** (`SamPvsVideo_Plugin`):
+  - `PvsVideoDialog` now uses the `FrameRangeSelector` widget (first / start / last frame + "Bidirectional" checkbox)
+    instead of the "Process up to frame" field. The start frame does not need a ROI: in each direction, an object 
+    is added on the first frame where it has a ROI.
+  - Tracking runs forward from the start frame to the last frame, and if bidirectional, backward from the start frame
+    to the first frame. The 2 passes are independent (one memory bank each). Prompts between the start and last frames 
+    refine the forward pass, prompts between the start and first frames refine the backward pass.
+  - `PvsVideoRunConfig`: new `startFrame` and `bidirectional` fields, set with `Builder.frameRange(first, start, last)`
+    (replaces `Builder.firstFrame` and `Builder.lastFrame`).
+  - `PvsVideoPythonRunner`: new `biDirectional`, `promptFrame` and `lastFrame` inputs.
+  - `sam-pvs-video.py`: prediction loop split into `register_prompts` and `track_and_collect`
+- `FrameRangeSelector`: new constructor to customize the label and hint of the prompt frame column, and new 
+  `addRangeChangeListener`.
+- **Tiling in "SAM3 PCS on Image(s)"** (`Sam3ImagePcs_Plugin`):
+  - each frame is cut into overlapping tiles of the same size, each tile is analyzed independently, then the 
+    detections of the overlapping tiles are merged.
+  - New "Tiling" section in `Sam3AdvancedParametersDialog` (image only): "Use tiling" checkbox, tile width, tile 
+    height, overlap and IoS.
+  - Macro-recordable (`tiling`, `tile_width`, `tile_height`, `tile_overlap`, `tile_merge_ios` options).
+  - Tile preview: while `Sam3AdvancedParametersDialog` is open and "Use tiling" is checked, the tiles are drawn on 
+    the image as an overlay (translucent red fill, so the overlapping areas look darker, + dashed red outline). 
+    `Sam3AdvancedParametersDialog.showForImage` now takes the `ImagePlus` to preview the tiles on.
+  - Visual prompts are encoded on a single reference tile (the one fully containing most of the concept's ROIs), 
+    then re-used on the other tiles without coordinate encoding. Text prompts are encoded on every tile.
+  - The reference tile is now chosen in Java (`TilingUtils.chooseReferenceTile`, `Sam3ImagePythonRunner.computeReferenceTiles`)
+    and sent to Python as `referenceTiles` (one region per frame and concept).
+  - Reference tile preview: the automatic reference tile of each concept is drawn on the displayed frame.
+  - Manual reference region: the "Choose reference tile" toggle button lets the user drag a tile-size rectangle
+    on the image, one region per frame shared by all concepts (`TilingOptions.manualReferences`). Frames without a
+    manual region stay automatic.
+  - Macro-recordable with the `reference_tiles=frame:x:y,frame:x:y` option.
+  - Merge of the detections from different tiles (`merge_tile_detections`): per concept, 2 detections from 
+    different tiles are merged (union of masks, max score) if their mask intersection over the smaller mask area is 
+    > 0.5 (`Sam3ModelParameters.DEFAULT_TILE_MERGE_IOS`). A first pass by descending score is followed by a 
+    second pass merging the kept detections with each other until nothing changes.
+  - `Sam3ModelParameters`: new `TilingOptions` and `tileMergeThreshold` fields.
+  - `Sam3ImagePythonRunner`: new `computeTiles` method, and new `tiles`, `tileMergeThreshold` and 
+    `includeCoordinateEncoding` inputs.
+  - New `TilingUtils.computeTiles`: grid of overlapping tiles covering the whole image 
+### Changed
+- "SAM PVS on Video": tracking now starts on the user-chosen start frame (default: current slice) instead of the 
+  earliest frame with a prompt. Prompts before the start frame are ignored unless "Bidirectional" is checked.
+- `FrameRangeSelector`: checking "Bidirectional" sets the first frame to 1.
+- `TileParameter` renamed to `Tile` (`TiledDetectedObjects`, `DetectionUtils` and `Yolo_TilePlugin` adapted 
+  accordingly).
+### Fixed
+- `FrameRangeSelector`: the prompt/start frame now starts on the frame currently displayed, instead of 1.
+- Post-processing bug with `DetectionUtils.createRoiFromBBMask`.
+- `Tile.validTile`: now checks the tile width (the tile height was checked twice).
 
 ## [1.4.1] - 2026-10-27
 ### Added

@@ -109,7 +109,7 @@ public abstract class Sam3ConceptDialogBase extends AbstractPromptDialog {
                         "   3/ Request access. " +
                         "The authorization process usually takes no more than one hour.\n" +
                         "   4/ Once your access request is approved, you can download the checkpoint file: \"sam3.pt\".\n" +
-                        "   5/ If it does not exist, create a \"models\" folder inside the ImageJ directory. " +
+                        "   5/ If it does not exist, create a \"models\" folder inside the ImageJ/Fiji directory. " +
                         "Copy the model file inside it.\n"));
         c.anchor = GridBagConstraints.CENTER; c.fill = GridBagConstraints.NONE;
         c.gridx = 0; c.gridy = 1; c.gridwidth = 3; c.weightx = 0;
