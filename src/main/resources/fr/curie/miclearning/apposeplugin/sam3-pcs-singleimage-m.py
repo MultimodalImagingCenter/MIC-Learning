@@ -241,7 +241,7 @@ shm_queue = deque(maxlen=10)
 log_to_java("running prediction...")
 for frame_idx, img in enumerate(images_bgr):
     if n_frames > 1:
-        log_to_java(f"   Slice {frame_idx + 1}")
+        log_to_java(f"   Frame {frame_idx + 1}")
 
     # -- 3.1 resolve each concept's prompts for this frame
     # visual prompts are encoded on a single reference region (either tile automatically chosen or tile-size region chosen by user, done in java)
@@ -309,7 +309,12 @@ for frame_idx, img in enumerate(images_bgr):
 
     # -- 3.3 detect on each tile
     frame_detections = []  # one dict per detection, coordinates in full-image pixels
-    for tile_idx, tile in enumerate(tiles):
+    if all(setup is None for setup in concept_prompts):
+        log_to_java(f"      no usable prompt on frame {frame_idx + 1}, frame skipped")
+        tiles_to_process = []  # nothing to detect: avoid encoding every tile for nothing
+    else:
+        tiles_to_process = tiles
+    for tile_idx, tile in enumerate(tiles_to_process):
         tx, ty, tw, th = tile
         if use_tiling:
             log_to_java(f"      tile {tile_idx + 1}/{n_tiles}")

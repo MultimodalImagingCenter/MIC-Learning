@@ -7,20 +7,34 @@ import fr.curie.miclearning.tools.tiling.Tile;
 import fr.curie.miclearning.tools.tiling.TilingOptions;
 import fr.curie.miclearning.tools.tiling.TilingUtils;
 import ij.IJ;
+import ij.ImageListener;
 import ij.ImagePlus;
 import ij.Prefs;
+import ij.gui.ImageCanvas;
 import ij.gui.Overlay;
 import ij.gui.Roi;
+import ij.gui.Toolbar;
 
 import javax.swing.*;
-import java.awt.*;
+import java.awt.Color;
+import java.awt.BasicStroke;
+import java.awt.Point;
+import java.awt.Dialog;
+import java.awt.GridBagConstraints;
+import java.awt.GridBagLayout;
+import java.awt.BorderLayout;
+import java.awt.FlowLayout;
+import java.awt.Insets;
 import java.awt.event.FocusAdapter;
 import java.awt.event.FocusEvent;
+import java.awt.event.MouseAdapter;
+import java.awt.event.MouseEvent;
 import java.awt.event.WindowAdapter;
 import java.awt.event.WindowEvent;
 import java.io.File;
 import java.nio.file.Files;
 import java.nio.file.Paths;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.function.IntFunction;
@@ -36,17 +50,28 @@ class Sam3AdvancedParametersDialog extends JDialog {
 
     /** Above this number of tiles, the preview is not drawn (too many ROIs would freeze ImageJ). */
     private static final int MAX_PREVIEW_TILES = 1000;
+    /** outline color of the tile preview. */
     private static final Color TILE_OUTLINE_COLOR = Color.RED;
     private static final Color TILE_FILL_COLOR = new Color(255, 0, 0, 35); // translucent red
     /** 1 px dashed line: 4 px drawn, 4 px gap. */
     private static final BasicStroke TILE_OUTLINE_STROKE = new BasicStroke(
             1f, BasicStroke.CAP_BUTT, BasicStroke.JOIN_MITER, 10f, new float[]{4f, 4f}, 0f);
-
+    /** outline color of the reference tile preview. */
+    private static final Color REFERENCE_OUTLINE_COLOR = Color.BLUE;
+    private static final Color REFERENCE_FILL_COLOR = new Color(0, 0, 255, 20); // translucent blue
+    private static final BasicStroke REFERENCE_OUTLINE_STROKE = new BasicStroke(2f); // solid line, thicker than the red dashed one
+    /** outline color of the manually chosen reference tile. */
+    private static final Color MANUAL_REFERENCE_OUTLINE_COLOR = new Color(0, 255, 255);
+    private static final BasicStroke MANUAL_REFERENCE_OUTLINE_STROKE = new BasicStroke(2f);
     private final ImagePlus imp;
-    /** Overlay the image had before the dialog opened, restored when the dialog closes. used if overlay modified by tile preview*/
+    /** Overlay the image had before the dialog opened, restored when the dialog closes. used if overlay modified by tile preview. */
     private final Overlay originalOverlay;
+    /** id of the tool selected before the dialog opened, restored when the dialog closes. used only in image mode. */
+    private final int originalToolId;
+    /** selection the image had before the dialog opened, restored when the dialog closes. */
+    private final Roi originalRoi;
     private boolean previewShown = false;
-    /** Get the list of roi per concept for a frame. used to compute and display the reference tile. null for video*/
+    /** Get the list of roi per concept for a frame. used to compute and display the reference tile. null for video. */
     private final IntFunction<Map<String, List<double[]>>> visualRoisAtFrame;
 
     private final Sam3ModelParameters params;
@@ -57,6 +82,7 @@ class Sam3AdvancedParametersDialog extends JDialog {
     private JTextField maskSideLengthField;
     private JCheckBox coordinateEncodingCB;
 
+    // tiling
     private JCheckBox useTilingCB;
     private JTextField tileWidthField;
     private int currentTileWidth;
@@ -66,12 +92,26 @@ class Sam3AdvancedParametersDialog extends JDialog {
     private double currentTileOverlap; // in percent, [0, MAX_TILE_OVERLAP * 100]
     private JTextField mergeIoSThresholdField;
     private final Overlay overlay = new Overlay();
+    private JToggleButton referenceTileButton;
+    private final Map<Integer, Point> workingManualReferences; // manually defined reference tile, saved in the tiling options when the user clicks on ok
+    private Roi shownReferenceSelection;
+    /** True once a manual reference selection was shown: the tool and the selection must then be restored on close. */
+    private boolean referenceSelectionUsed = false;
 
+    // tracking
     private JTextField trackingModelPathField;
     private JTextField trackThresholdField;
     private JTextField removeAfterField;
     private JTextField trackSideLengthField;
     private JTextField boxIouField;
+
+    /** Redraws the tile preview when the displayed slice changes. Registered only for images.*/
+    private final ImageListener sliceListener;
+    private int lastSlice;
+    /** Snaps the manual reference selection to the tile size and saves its position when the mouse is released. */
+    private final MouseAdapter canvasMouseListener;
+    /** Canvas the mouse listener is added to, kept to remove it from the same object; null for video or an image without a window. */
+    private final ImageCanvas canvas;
 
     /** Shows the dialog with detection + tiling settings ; blocks until the dialog is closed. */
     static void showForImage(Dialog owner, Sam3ModelParameters params, int minWidth, ImagePlus imp,IntFunction<Map<String, List<double[]>>> visualRoisAtFrame) {
@@ -93,22 +133,85 @@ class Sam3AdvancedParametersDialog extends JDialog {
     private Sam3AdvancedParametersDialog(Dialog owner, Sam3ModelParameters params, boolean includeTracking,
                                          String currentTrackingModelPath, int minWidth, ImagePlus imp,
                                          IntFunction<Map<String, List<double[]>>> visualRoisAtFrame) {
-        super(owner, "Advanced parameters", true);
+        super(owner, "Advanced parameters", Dialog.ModalityType.DOCUMENT_MODAL); // does not block the image
         this.params = params;
         this.includeTracking = includeTracking;
         this.trackingModelPath = currentTrackingModelPath;
         this.imp = imp;
         this.originalOverlay = (imp != null) ? imp.getOverlay() : null;
+        this.originalToolId = Toolbar.getToolId();
+        this.originalRoi = (imp != null) ? imp.getRoi() : null;
         this.visualRoisAtFrame = visualRoisAtFrame;
+        this.canvas = (imp != null) ? imp.getCanvas() : null;
+
+        if (imp != null) lastSlice = imp.getCurrentSlice();
+        workingManualReferences = new HashMap<>(params.getTilingOptions().manualReferences); // copy of the references ; contains only the regions the user actually set
+
+        // redraws the tile preview, updates the "choose reference tile" button and the manually chosen reference tile when the displayed slice changes
+        sliceListener = new ImageListener() {
+            @Override
+            public void imageOpened(ImagePlus imagePlus) {} // no need to do anything
+            @Override
+            public void imageClosed(ImagePlus imagePlus) {} // no need to do anything
+            @Override
+            public void imageUpdated(ImagePlus updated) {
+                if (updated != imp) return;
+                if (imp.getCurrentSlice() != lastSlice) {
+                    updateTileOverlay();
+                    updateReferenceButton();
+                    updateReferenceSelection();
+                    lastSlice = imp.getCurrentSlice();
+                }
+            }
+        };
+
+        // if the user modifies the selection, register the new one ; re-create it if it was removed
+        canvasMouseListener = new MouseAdapter() {
+            @Override
+            public void mouseReleased(MouseEvent e) {
+                if (shownReferenceSelection == null) return; // no manual selection on the frame
+                Roi current = imp.getRoi();
+                if (current == null) { // the selection was removed (e.g. by a click outside the selection), so we need to put it back
+                    updateReferenceSelection();
+                    return;
+                }
+                // update the list of manually chosen reference tiles with the new selection
+                Point newStartPoint = current.getBounds().getLocation();
+                workingManualReferences.put(imp.getCurrentSlice(), newStartPoint);
+                updateReferenceSelection(); // re-create the selection at tile size, clamped inside the image
+            }
+        };
+
+        if (imp != null) {
+            // redraws the tile preview, updates the "choose reference tile" button and the manually chosen reference tile when the displayed slice changes
+            ImagePlus.addImageListener(sliceListener);
+            // redraws the tile preview, updates the "choose reference tile" button and the manually chosen reference tile when the user clicks on the dialog window (e.g. after a ROI change)
+            addWindowListener(new WindowAdapter() {
+                @Override
+                public void windowActivated(WindowEvent e) {
+                    updateTileOverlay();
+                    updateReferenceButton();
+                    updateReferenceSelection();
+                }
+            });
+        }
+        // snaps and saves the manual reference selection when the user releases the mouse on the image
+        if (canvas != null) canvas.addMouseListener(canvasMouseListener);
 
         // dispose() fires windowClosed, whether the dialog is closed with OK, Cancel or the window's X button
         addWindowListener(new WindowAdapter() {
             @Override
             public void windowClosed(WindowEvent e) {
+                ImagePlus.removeImageListener(sliceListener); // remove the listener when the window is closed
+                if (canvas != null) canvas.removeMouseListener(canvasMouseListener);
                 restoreOverlay();
+                // put back the tool and the selection, only if the manual reference selection replaced them
+                if (imp != null && referenceSelectionUsed) {
+                    IJ.setTool(originalToolId);
+                    imp.setRoi(originalRoi); // a null Roi removes the selection
+                }
             }
         });
-
         JPanel content = new JPanel();
         content.setLayout(new BoxLayout(content, BoxLayout.Y_AXIS));
         content.setBorder(BorderFactory.createEmptyBorder(12, 12, 12, 12));
@@ -282,6 +385,49 @@ class Sam3AdvancedParametersDialog extends JDialog {
                         + "of the smaller one (Intersection over Smaller), is above this value. \n"
                         + "Lower = merges more readily (fewer duplicates, but close objects may be fused); higher = stricter.");
 
+        referenceTileButton = new JToggleButton("Choose reference tile");
+        c.gridx = 0; c.gridy = 5; c.gridwidth = 2; c.weightx = 0;
+        fields.add(referenceTileButton, c);
+        helpBar.attachHelp(referenceTileButton, () -> {
+            String text;
+            if (!useTilingCB.isSelected()) {
+                text = "Tiling is not activated. Enable tiling to choose a reference tile.";
+                return new DialogHelpBar.Hint(text, DialogHelpBar.DEFAULT_INSTRUCTION_COLOR);
+            }
+            if (!referenceTileButton.isEnabled()) {
+                text = "No visual exemplar on this frame. To choose the reference tile, \n" +
+                        "use a positive/negative visual group with ROIs on this frame.";
+                return new DialogHelpBar.Hint(text, DialogHelpBar.DEFAULT_INSTRUCTION_COLOR);
+            }
+            if (!referenceTileButton.isSelected()) {
+                text = "Visual exemplars are encoded on one reference tile per frame, by default the tile fully containing  \n" +
+                        "the most exemplars (highlighted in blue, one per concept).\n" +
+                        "Exemplars outside it are ignored. Click to choose the region yourself for this frame.";
+                return new DialogHelpBar.Hint(text, DialogHelpBar.DEFAULT_HELP_COLOR);
+            }
+            text = "Drag the cyan rectangle to choose this frame's region (used for all concepts).\n" +
+                    "Click again to go back to automatic for this frame.";
+            return new DialogHelpBar.Hint(text, DialogHelpBar.DEFAULT_HELP_COLOR);
+
+        });
+        referenceTileButton.addActionListener(e -> {
+            int currentSlice = imp.getCurrentSlice();
+            if (referenceTileButton.isSelected()) {
+                // the button is only enabled when the map is non-empty (see updateReferenceButton)
+                List<double[]> roisFirstConcept = visualRoisAtFrame.apply(currentSlice).values().iterator().next(); // get list of ROIs for the first concept
+                List<Tile> tiles = currentTiles();
+                Tile tile = TilingUtils.chooseReferenceTile(roisFirstConcept, tiles);
+                Point startPoint = new Point(tile.x_offset, tile.y_offset);
+                workingManualReferences.put(currentSlice, startPoint);
+            }
+            else workingManualReferences.remove(currentSlice);
+            // hide (or show back) the automatic blue tiles, which are not used on a manual frame
+            updateTileOverlay();
+            // create a ROI corresponding to the manual tile if button selected, remove it if not selected
+            updateReferenceSelection();
+        });
+
+        // enable tiling fields/buttons + update the manually chosen reference tile if tiling is selected
         Runnable updateEnabled = () -> {
             boolean enable = useTilingCB.isSelected();
             tileWidthField.setEnabled(enable);
@@ -289,12 +435,19 @@ class Sam3AdvancedParametersDialog extends JDialog {
             tileOverlapField.setEnabled(enable);
             mergeIoSThresholdField.setEnabled(enable);
             updateTileOverlay();
+            updateReferenceButton();
+            updateReferenceSelection();
         };
         useTilingCB.addActionListener(e -> updateEnabled.run());
+
         updateEnabled.run();
 
         panel.add(fields, BorderLayout.CENTER);
         return panel;
+    }
+
+    private List<Tile> currentTiles(){
+        return TilingUtils.computeTiles(imp.getWidth(), imp.getHeight(), currentTileWidth, currentTileHeight, currentTileOverlap / 100);
     }
 
     private void updateTileOverlay() {
@@ -303,7 +456,7 @@ class Sam3AdvancedParametersDialog extends JDialog {
             return;
         }
         // computeTiles clamps the tile size to the image size: the user's value is kept as typed, only the preview is clamped
-        List<Tile> tiles = TilingUtils.computeTiles(imp.getWidth(), imp.getHeight(), currentTileWidth, currentTileHeight, currentTileOverlap / 100);
+        List<Tile> tiles = currentTiles();
         if (tiles.size() > MAX_PREVIEW_TILES) {
             restoreOverlay();
             IJ.showStatus("Tiling preview: too many tiles to display (" + tiles.size() + ")");
@@ -322,7 +475,27 @@ class Sam3AdvancedParametersDialog extends JDialog {
             outline.setStroke(TILE_OUTLINE_STROKE);
             overlay.add(outline);
         }
-        imp.setOverlay(overlay); // setOverlay also redraws the image
+
+        // highlight the automatic reference tiles; on a frame with a manual region, the cyan selection is the reference instead
+        boolean manualFrame = workingManualReferences.containsKey(imp.getCurrentSlice());
+        if (visualRoisAtFrame != null && !manualFrame) {
+            Map<String, List<double[]>> roisPerConcept = visualRoisAtFrame.apply(imp.getCurrentSlice()); // Get the list of ROI per concept for the frame (no entry if no ROI on frame)
+            for (Map.Entry<String, List<double[]>> entry : roisPerConcept.entrySet()) {
+                List<double[]> rois = entry.getValue();
+                Tile refTile = TilingUtils.chooseReferenceTile(rois, tiles); // for each concept, find the reference tile
+                // once again, each tile gets two Rois: a translucent fill + an outline.
+                Roi fill = new Roi(refTile.x_offset, refTile.y_offset, refTile.tile_width, refTile.tile_height);
+                fill.setFillColor(REFERENCE_FILL_COLOR);
+                overlay.add(fill);
+
+                Roi outline = new Roi(refTile.x_offset, refTile.y_offset, refTile.tile_width, refTile.tile_height);
+                outline.setStrokeColor(REFERENCE_OUTLINE_COLOR);
+                outline.setStroke(REFERENCE_OUTLINE_STROKE);
+                overlay.add(outline);
+            }
+        }
+
+        imp.setOverlay(overlay); // setOverlay redraws the image
         previewShown = true;
     }
 
@@ -331,6 +504,34 @@ class Sam3AdvancedParametersDialog extends JDialog {
         if (!previewShown) return;
         imp.setOverlay(originalOverlay);
         previewShown = false;
+    }
+
+    /** Enable the "Choose reference tile" button if tiling is activated and the current frame contains prompt ROIs,
+     * and set the selected state of the button (selected if an entry exists for the current frame)*/
+    private void updateReferenceButton() {
+        boolean enabled = useTilingCB.isSelected() && visualRoisAtFrame != null && !visualRoisAtFrame.apply(imp.getCurrentSlice()).isEmpty();
+        referenceTileButton.setEnabled(enabled);
+        referenceTileButton.setSelected(workingManualReferences.containsKey(imp.getCurrentSlice()));
+    }
+
+    /** If tiling selected and a manual reference tile exists: create on the image a ROI corresponding to the manual tile.
+     * Otherwise, delete it.*/
+    private void updateReferenceSelection() {
+        if (useTilingCB.isSelected() && workingManualReferences.containsKey(imp.getCurrentSlice())) {
+            IJ.setTool("rectangle");
+            Point startPoint = workingManualReferences.get(imp.getCurrentSlice());
+            Tile manualTile = TilingUtils.manualReferenceTile(startPoint, currentTileWidth, currentTileHeight, imp.getWidth(), imp.getHeight());
+
+            Roi selection = new Roi(manualTile.x_offset, manualTile.y_offset, manualTile.tile_width, manualTile.tile_height);
+            selection.setStrokeColor(MANUAL_REFERENCE_OUTLINE_COLOR);
+            selection.setStroke(MANUAL_REFERENCE_OUTLINE_STROKE);
+            imp.setRoi(selection);
+            shownReferenceSelection = selection;
+            referenceSelectionUsed = true;
+        } else {
+            if (shownReferenceSelection != null && imp.getRoi() == shownReferenceSelection) imp.deleteRoi();
+            shownReferenceSelection = null;
+        }
     }
 
     /** Builds a FocusListener that runs {@code action} when the component loses focus. */
@@ -358,7 +559,7 @@ class Sam3AdvancedParametersDialog extends JDialog {
         return (value == Math.rint(value)) ? String.valueOf((long) value) : String.valueOf(value);
     }
 
-    /** Reads the tile fields (keeping the last valid value on an invalid entry) and redraws the preview. */
+    /** Reads the tile fields (keeping the last valid value on an invalid entry) and redraws the preview + updates the manually chosen reference tile. */
     private void refreshTilePreview() {
         currentTileWidth = parsePositiveInt(tileWidthField.getText(), currentTileWidth);
         currentTileHeight = parsePositiveInt(tileHeightField.getText(), currentTileHeight);
@@ -368,6 +569,7 @@ class Sam3AdvancedParametersDialog extends JDialog {
         tileHeightField.setText(String.valueOf(currentTileHeight));
         tileOverlapField.setText(formatPercent(currentTileOverlap));
         updateTileOverlay();
+        updateReferenceSelection();
     }
 
     private JPanel buildTrackingSettingsPanel(DialogHelpBar helpBar) {
@@ -408,7 +610,7 @@ class Sam3AdvancedParametersDialog extends JDialog {
         JButton okButton = new JButton("OK");
         okButton.addActionListener(e -> onOk());
         JButton cancelButton = new JButton("Cancel");
-        cancelButton.addActionListener(e -> dispose());
+        cancelButton.addActionListener(e -> dispose()); // dispose fires windowClosed -> remove overlay and listener
         panel.add(okButton);
         panel.add(cancelButton);
         return panel;
@@ -456,6 +658,10 @@ class Sam3AdvancedParametersDialog extends JDialog {
                 mergeIoSThreshold = tiling.mergeIoSThreshold;
             }
             tiling.mergeIoSThreshold = mergeIoSThreshold;
+
+            // save the manual reference regions; manualReferences is final, so it is refilled rather than reassigned
+            tiling.manualReferences.clear();
+            tiling.manualReferences.putAll(workingManualReferences);
         }
 
         if (includeTracking) {
@@ -487,7 +693,7 @@ class Sam3AdvancedParametersDialog extends JDialog {
             params.setTrackingBoxIouThreshold(trackingBoxIouThreshold);
         }
 
-        dispose();
+        dispose(); // dispose fires windowClosed -> remove overlay and listener
     }
 
     private double parseDouble(String text, double fallback) {

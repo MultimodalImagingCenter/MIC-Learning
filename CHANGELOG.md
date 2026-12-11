@@ -26,6 +26,13 @@
     `Sam3AdvancedParametersDialog.showForImage` now takes the `ImagePlus` to preview the tiles on.
   - Visual prompts are encoded on a single reference tile (the one fully containing most of the concept's ROIs), 
     then re-used on the other tiles without coordinate encoding. Text prompts are encoded on every tile.
+  - The reference tile is now chosen in Java (`TilingUtils.chooseReferenceTile`, `Sam3ImagePythonRunner.computeReferenceTiles`)
+    and sent to Python as `referenceTiles` (one region per frame and concept).
+  - Reference tile preview: the automatic reference tile of each concept is drawn on the displayed frame.
+  - Manual reference region: the "Choose reference tile" toggle button lets the user drag a tile-size rectangle
+    on the image, one region per frame shared by all concepts (`TilingOptions.manualReferences`). Frames without a
+    manual region stay automatic.
+  - Macro-recordable with the `reference_tiles=frame:x:y,frame:x:y` option.
   - Merge of the detections from different tiles (`merge_tile_detections`): per concept, 2 detections from 
     different tiles are merged (union of masks, max score) if their mask intersection over the smaller mask area is 
     > 0.5 (`Sam3ModelParameters.DEFAULT_TILE_MERGE_IOS`). A first pass by descending score is followed by a 
