@@ -76,3 +76,4 @@ replay_pid*
 
 *.pyc
 /docs/
+__pycache__/
